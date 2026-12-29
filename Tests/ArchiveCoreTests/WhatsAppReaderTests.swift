@@ -1,0 +1,257 @@
+import Foundation
+import Testing
+@testable import ArchiveCore
+
+@Suite struct WhatsAppReaderTests {
+    private let pedro = "4512345678@s.whatsapp.net"
+    private let group = "120363000000000001@g.us"
+
+    private struct Result {
+        var chats: [SourceChat] = []
+        var messages: [SourceMessage] = []
+        var summary = ReadSummary()
+    }
+
+    /// Reads every chat of an invented database.
+    private func read(
+        leavingOut: Set<String> = [],
+        hiddenIDColumn: Bool = true,
+        contacts: ((ContactsDatabase) throws -> Void)? = nil,
+        _ fill: (ChatDatabase) throws -> Void
+    ) throws -> Result {
+        try Fixtures.withTemporaryFolder { folder in
+            let chatsURL = folder.appending(path: "ChatStorage.sqlite")
+            let contactsURL = folder.appending(path: "ContactsV2.sqlite")
+            try fill(ChatDatabase(at: chatsURL, leavingOut: leavingOut))
+            try contacts?(ContactsDatabase(at: contactsURL, hasHiddenIDs: hiddenIDColumn))
+
+            let reader = try WhatsAppReader(ExtractedDatabases(
+                variant: .personal, chats: chatsURL, contacts: contacts == nil ? nil : contactsURL))
+            var result = Result()
+            result.chats = try reader.chats()
+            result.summary = try reader.messages(in: Set(result.chats.map(\.jid))) { result.messages.append($0) }
+            return result
+        }
+    }
+
+    @Test func missingColumnStopsTheImport() {
+        #expect(throws: ImportError.unfamiliarDatabase(missing: ["ZWAMESSAGE.ZSTANZAID"])) {
+            try read(leavingOut: ["ZWAMESSAGE.ZSTANZAID"]) { _ in }
+        }
+    }
+
+    @Test func missingTableStopsTheImport() {
+        #expect(throws: ImportError.unfamiliarDatabase(
+            missing: ["ZWAGROUPMEMBER.ZMEMBERJID", "ZWAGROUPMEMBER.Z_PK"])) {
+            try read(leavingOut: ["ZWAGROUPMEMBER"]) { _ in }
+        }
+    }
+
+    @Test func appleDatesAreConverted() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "a", date: 0)
+        }
+        #expect(result.messages.first?.sentAt == Date(timeIntervalSince1970: 978_307_200))
+        #expect(result.chats.first?.lastMessageAt == Date(timeIntervalSince1970: 978_307_200))
+    }
+
+    @Test func missingDateKeepsTheMessage() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "a", date: nil)
+        }
+        #expect(result.messages.map(\.sentAt) == [Date(timeIntervalSince1970: 0)])
+    }
+
+    @Test func danishTextAndEmojiSurvive() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "Rødkål på Ærø 🚲\nto linjer")
+        }
+        #expect(result.messages.first?.text == "Rødkål på Ærø 🚲\nto linjer")
+        #expect(result.messages.first?.kind == .text)
+    }
+
+    @Test func contactNameWins() throws {
+        let result = try read(contacts: { try $0.contact(pedro, "Pedro Almeida") }) {
+            try $0.chat(1, pedro, name: "Pedro")
+            try $0.pushName(pedro, "PA")
+            try $0.message(1, chat: 1, "a")
+        }
+        #expect(result.chats.map(\.name) == ["Pedro Almeida"])
+        #expect(result.messages.map(\.senderName) == ["Pedro Almeida"])
+    }
+
+    @Test func numberIsTheLastResort() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "a")
+        }
+        #expect(result.chats.map(\.name) == ["+4512345678"])
+    }
+
+    @Test func contactIDWithoutEnding() throws {
+        let result = try read(contacts: { try $0.contact("4512345678", "Pedro Almeida") }) {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "a")
+        }
+        #expect(result.chats.map(\.name) == ["Pedro Almeida"])
+    }
+
+    @Test func hiddenIDUsesTheContact() throws {
+        let result = try read(contacts: { try $0.contact(pedro, "Pedro Almeida", hiddenID: "99@lid") }) {
+            try $0.chat(1, group, name: "Book club", isGroup: true)
+            try $0.member(1, "99@lid")
+            try $0.message(1, chat: 1, "a", member: 1)
+        }
+        #expect(result.messages.map(\.senderName) == ["Pedro Almeida"])
+    }
+
+    @Test func hiddenIDWithoutContact() throws {
+        let result = try read {
+            try $0.chat(1, group, name: "Book club", isGroup: true)
+            try $0.member(1, "99@lid")
+            try $0.message(1, chat: 1, "a", member: 1)
+        }
+        #expect(result.messages.map(\.senderName) == ["Unknown member"])
+    }
+
+    @Test func contactsWithoutHiddenIDColumn() throws {
+        let result = try read(hiddenIDColumn: false, contacts: { try $0.contact(pedro, "Pedro Almeida") }) {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "a")
+        }
+        #expect(result.chats.map(\.name) == ["Pedro Almeida"])
+    }
+
+    @Test func groupMessageHasItsSender() throws {
+        let result = try read {
+            try $0.chat(1, group, name: "Book club", isGroup: true)
+            try $0.member(1, pedro)
+            try $0.pushName(pedro, "PA")
+            try $0.message(1, chat: 1, "a", member: 1)
+            try $0.message(2, chat: 1, "b", fromMe: true)
+        }
+        #expect(result.chats.map(\.isGroup) == [true])
+        #expect(result.messages.map(\.senderName) == ["PA", nil])
+        #expect(result.messages.map(\.isFromMe) == [false, true])
+    }
+
+    @Test func captionIsTheTextOfAPhoto() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, type: 1, title: "Label")
+        }
+        #expect(result.messages.map(\.kind) == [.photo])
+        #expect(result.messages.map(\.text) == ["Label"])
+    }
+
+    @Test func deletedHasNoText() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "secret", type: 14)
+        }
+        #expect(result.messages.map(\.kind) == [.deleted])
+        #expect(result.messages.map(\.text) == [nil])
+    }
+
+    @Test func groupEventCodesAreNotText() throws {
+        let result = try read {
+            try $0.chat(1, group, name: "Book club", isGroup: true)
+            try $0.message(1, chat: 1, pedro, type: 6)
+            try $0.message(2, chat: 1, #"{"a":1}"#, type: 6)
+            try $0.message(3, chat: 1, "admin_add", type: 6)
+            try $0.message(4, chat: 1, "Books and tea", type: 6)
+        }
+        #expect(result.messages.map(\.kind) == [.groupEvent, .groupEvent, .groupEvent, .groupEvent])
+        #expect(result.messages.map(\.text) == [nil, nil, nil, "Books and tea"])
+        #expect(result.messages.map(\.senderName) == [nil, nil, nil, nil])
+    }
+
+    @Test func systemAndTemplateMessagesAreKnown() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "pedro_code", type: 10)
+            try $0.message(2, chat: 1, type: 28)
+            try $0.message(3, chat: 1, "Your parcel is on its way", type: 19)
+        }
+        #expect(result.messages.map(\.kind) == [.system, .system, .text])
+        #expect(result.messages.map(\.text) == [nil, nil, "Your parcel is on its way"])
+        #expect(result.summary.unknownTypes == [:])
+    }
+
+    @Test func unknownTypeIsKept() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "a", type: 99)
+        }
+        #expect(result.messages.map(\.kind) == [.unsupported])
+        #expect(result.summary.unknownTypes == [99: 1])
+    }
+
+    @Test func everyRowIsAccountedFor() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.chat(2, "status@broadcast")
+            try $0.chat(3, nil)
+            try $0.message(1, chat: 1, "a")
+            try $0.message(2, chat: 1, "b", type: 99)
+            try $0.message(3, chat: 1, type: 66)
+            try $0.message(4, chat: 2, "status")
+            try $0.message(5, chat: nil, "lost")
+            try $0.message(6, chat: 77, "lost")
+            try $0.message(7, chat: 3, "lost")
+        }
+        var expected = ReadSummary()
+        expected.read = 7
+        expected.delivered = 2
+        expected.pollVotes = 1
+        expected.statusUpdates = 1
+        expected.withoutChat = 3
+        expected.unknownTypes = [99: 1]
+        #expect(result.summary == expected)
+        #expect(result.messages.count == 2)
+        #expect(result.chats.map(\.messageCount) == [2])
+    }
+
+    @Test func statusUpdatesAreNotAChat() throws {
+        let result = try read {
+            try $0.chat(1, "status@broadcast")
+            try $0.message(1, chat: 1, "status")
+        }
+        #expect(result.chats == [])
+    }
+
+    @Test func onlyChosenChatsAreRead() throws {
+        try Fixtures.withTemporaryFolder { folder in
+            let url = folder.appending(path: "ChatStorage.sqlite")
+            let database = try ChatDatabase(at: url)
+            try database.chat(1, pedro)
+            try database.chat(2, group, name: "Book club", isGroup: true)
+            try database.message(1, chat: 1, "chosen", date: 1)
+            try database.message(2, chat: 2, "not chosen", date: 2)
+            let reader = try WhatsAppReader(ExtractedDatabases(variant: .personal, chats: url, contacts: nil))
+            #expect(try reader.chats().map(\.jid) == [group, pedro])
+
+            var texts: [String?] = []
+            let summary = try reader.messages(in: [pedro]) { texts.append($0.text) }
+            #expect(texts == ["chosen"])
+            #expect(summary.read == 1)
+        }
+    }
+
+    @Test func missingMessageIDGetsAStableKey() throws {
+        func keys() throws -> [String] {
+            try read {
+                try $0.chat(1, pedro)
+                try $0.message(1, chat: 1, "a", stanza: .some(nil))
+                try $0.message(2, chat: 1, "b", stanza: .some(nil))
+                try $0.message(3, chat: 1, "b", stanza: .some(nil))
+            }.messages.map(\.key)
+        }
+        let first = try keys()
+        #expect(Set(first).count == 3)
+        #expect(try keys() == first)
+    }
+}

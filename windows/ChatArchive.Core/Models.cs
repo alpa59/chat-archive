@@ -1,0 +1,90 @@
+namespace ChatArchive.Core;
+
+// Port of Sources/ArchiveCore. A fix in one belongs in the other.
+
+public enum WhatsAppVariant { Personal, Business }
+
+public static class WhatsAppVariants
+{
+    public static string Domain(this WhatsAppVariant variant) => variant == WhatsAppVariant.Personal
+        ? "AppDomainGroup-group.net.whatsapp.WhatsApp.shared"
+        : "AppDomainGroup-group.net.whatsapp.WhatsAppSMB.shared";
+}
+
+public enum ImportErrorKind
+{
+    BackupUnfinished, BackupEncrypted, WrongPassword, ChatsMissing, WhatsAppNotFound, UnfamiliarDatabase, NotEnoughSpace,
+    Unreadable,
+}
+
+/// Carries codes, table and column names and sizes only, never anything from a chat or a path.
+public sealed class ImportException(ImportErrorKind kind) : Exception(kind.ToString())
+{
+    public ImportErrorKind Kind { get; } = kind;
+    public IReadOnlyList<string> Missing { get; init; } = [];
+    public long NeededBytes { get; init; }
+    public int Code { get; init; }
+
+    public static ImportException Unreadable(int code) => new(ImportErrorKind.Unreadable) { Code = code };
+    internal static ImportException Damaged => Unreadable(11); // SQLITE_CORRUPT
+}
+
+/// Dates are kept as Apple stores them, in seconds since 2001, so that nothing is lost in rounding.
+public static class AppleTime
+{
+    static readonly DateTimeOffset Start = new(2001, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    public static readonly double Unknown = (DateTimeOffset.UnixEpoch - Start).TotalSeconds;
+
+    public static double Seconds(DateTimeOffset date) => (date - Start).TotalSeconds;
+
+    /// A nonsense date must not stop the app.
+    public static DateTimeOffset Date(double seconds) =>
+        seconds is > -6e10 and < 2.5e11 ? Start.AddSeconds(seconds) : DateTimeOffset.UnixEpoch;
+}
+
+public sealed record SourceChat(string Jid, string Name, bool IsGroup, int MessageCount, double? LastMessageAt);
+
+public enum MessageKind
+{
+    Text, Photo, Video, Voice, Contact, Location, GroupEvent, Link, Document, Gif, Deleted, Sticker, Poll, System, Unsupported,
+}
+
+/// `Key` is the same for the same message in every backup. `MediaPath` is the file's path on the phone.
+public sealed record SourceMessage(string Key, string ChatJid, double SentAt, bool IsFromMe, string? SenderName,
+    MessageKind Kind, string? Text, string? MediaPath);
+
+/// `Read` is always the sum of `Delivered` and the three reasons for leaving a row out.
+public sealed class ReadSummary
+{
+    public int Read, Delivered, PollVotes, StatusUpdates, WithoutChat;
+    /// WhatsApp's type number and how many messages had it. These are delivered as Unsupported.
+    public Dictionary<long, int> UnknownTypes { get; } = [];
+
+    internal void Add(ReadSummary other)
+    {
+        Read += other.Read;
+        Delivered += other.Delivered;
+        PollVotes += other.PollVotes;
+        StatusUpdates += other.StatusUpdates;
+        WithoutChat += other.WithoutChat;
+        foreach (var (type, count) in other.UnknownTypes) UnknownTypes[type] = UnknownTypes.GetValueOrDefault(type) + count;
+    }
+}
+
+/// The chosen chats of one WhatsApp app on a phone.
+public sealed record ImportSource(WhatsAppVariant Variant, IReadOnlyList<SourceChat> Chats, BackupFiles? Files);
+
+public sealed record ArchivedPhone(long Id, string DeviceId, string Name, WhatsAppVariant Variant, double LastImport);
+
+public sealed record ArchivedChat(long Id, long PhoneId, string Jid, string Name, bool IsGroup, int MessageCount,
+    double? LastMessageAt)
+{
+    /// Null for groups and hidden IDs.
+    public string? PhoneNumber => WhatsAppReader.PhoneNumber(Jid);
+}
+
+public sealed record ArchivedMessage(long Id, long ChatId, double SentAt, bool IsFromMe, string? SenderName,
+    MessageKind Kind, string? Text, MediaFile? Media);
+
+/// `FilesMissing` counts messages whose photo or other file is not in the backup.
+public readonly record struct ImportCounts(int Added, int Updated, int Unchanged, int FilesMissing);
