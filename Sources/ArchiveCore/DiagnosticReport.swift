@@ -15,7 +15,8 @@ public struct DiagnosticReport: Sendable {
         if let summary {
             lines.append("Read: \(summary.read), imported: \(summary.delivered), poll votes: \(summary.pollVotes), "
                 + "status updates: \(summary.statusUpdates), without chat: \(summary.withoutChat), "
-                + "replies: \(summary.replies), forwarded: \(summary.forwarded)")
+                + "calls without chat: \(summary.callsWithoutChat)")
+            lines.append(Extra.allCases.map { "\($0.rawValue): \(summary.found[$0] ?? 0)" }.joined(separator: ", "))
             for (type, count) in summary.unknownTypes.sorted(by: { $0.key < $1.key }) {
                 lines.append("Unknown type \(type): \(count)")
             }

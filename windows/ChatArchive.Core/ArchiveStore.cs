@@ -33,24 +33,32 @@ public sealed class ArchiveStore : IDisposable
         long version = 0;
         database.Query("PRAGMA user_version", row => version = row.Int(0) ?? 0);
         // The numbers are those of the same layouts on the Mac.
-        if (version is not (0 or 2 or 3)) throw new NewerArchiveException();
+        if (version is not (0 or 2 or 3 or 4)) throw new NewerArchiveException();
         database.Execute("PRAGMA journal_mode = WAL");
         database.Execute("PRAGMA secure_delete = ON");
         database.Execute("PRAGMA foreign_keys = ON");
-        if (version == 3) return;
+        if (version == 4) return;
         database.Transaction(() =>
         {
             if (version == 0) CreateFirstTables();
-            database.Execute("ALTER TABLE messages ADD COLUMN reply_to TEXT");
-            database.Execute("ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0");
-            database.Execute("CREATE INDEX messages_by_reply ON messages (chat_id, reply_to) WHERE reply_to IS NOT NULL");
-            database.Execute("""
-                CREATE TABLE members (
-                    chat_id INTEGER NOT NULL REFERENCES chats ON DELETE CASCADE, jid TEXT NOT NULL, name TEXT NOT NULL,
-                    PRIMARY KEY (chat_id, jid)) WITHOUT ROWID
-                """);
-            database.Execute("PRAGMA user_version = 3");
+            if (version < 3) AddLinksAndMembers();
+            database.Execute("ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0");
+            database.Execute("ALTER TABLE messages ADD COLUMN starred INTEGER NOT NULL DEFAULT 0");
+            database.Execute("ALTER TABLE messages ADD COLUMN reactions TEXT");
+            database.Execute("PRAGMA user_version = 4");
         });
+    }
+
+    void AddLinksAndMembers()
+    {
+        database.Execute("ALTER TABLE messages ADD COLUMN reply_to TEXT");
+        database.Execute("ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0");
+        database.Execute("CREATE INDEX messages_by_reply ON messages (chat_id, reply_to) WHERE reply_to IS NOT NULL");
+        database.Execute("""
+            CREATE TABLE members (
+                chat_id INTEGER NOT NULL REFERENCES chats ON DELETE CASCADE, jid TEXT NOT NULL, name TEXT NOT NULL,
+                PRIMARY KEY (chat_id, jid)) WITHOUT ROWID
+            """);
     }
 
     /// The layout of version 2.
@@ -182,10 +190,13 @@ public sealed class ArchiveStore : IDisposable
         lock (gate)
         {
             var messages = new List<ArchivedMessage>();
-            database.Query($"SELECT id, chat_id, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded FROM messages {clause}",
+            database.Query($"""
+                SELECT id, chat_id, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded, edited, starred, reactions
+                FROM messages {clause}
+                """,
                 row => messages.Add(new ArchivedMessage(row.GetInt64(0), row.GetInt64(1), row.GetDouble(2), row.GetInt64(3) == 1,
                     row.Text(4), Enum.Parse<MessageKind>(row.GetString(5)), row.Text(6), MediaFile.FromJson(row.Text(7)),
-                    row.Text(8), row.GetInt64(9) == 1)), values);
+                    row.Text(8), row.GetInt64(9) == 1) { IsEdited = row.GetInt64(10) == 1, IsStarred = row.GetInt64(11) == 1, Reactions = row.Text(12) }), values);
             return messages;
         }
     }
@@ -291,7 +302,8 @@ public sealed class ArchiveStore : IDisposable
         {
             if (existing.SentAt == message.SentAt && existing.SenderName == message.SenderName && existing.Kind == message.Kind
                 && existing.Text == message.Text && existing.Media == media
-                && existing.ReplyTo == message.ReplyTo && existing.IsForwarded == message.IsForwarded)
+                && existing.ReplyTo == message.ReplyTo && existing.IsForwarded == message.IsForwarded
+                && existing.IsEdited == message.IsEdited && existing.IsStarred == message.IsStarred && existing.Reactions == message.Reactions)
             {
                 counts = counts with { Unchanged = counts.Unchanged + 1 };
                 return;
@@ -302,13 +314,16 @@ public sealed class ArchiveStore : IDisposable
         else counts = counts with { Added = counts.Added + 1 };
 
         var id = Id("""
-            INSERT INTO messages (chat_id, key, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            INSERT INTO messages (chat_id, key, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded, edited,
+                starred, reactions)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             ON CONFLICT DO UPDATE SET sent_at = excluded.sent_at, sender = excluded.sender, kind = excluded.kind,
                 text = excluded.text, media = excluded.media, reply_to = excluded.reply_to,
-                forwarded = excluded.forwarded RETURNING id
+                forwarded = excluded.forwarded, edited = excluded.edited, starred = excluded.starred,
+                reactions = excluded.reactions RETURNING id
             """, chat, message.Key, message.SentAt, message.IsFromMe ? 1L : 0L, message.SenderName, message.Kind.ToString(),
-            message.Text, media?.ToJson(), message.ReplyTo, message.IsForwarded ? 1L : 0L);
+            message.Text, media?.ToJson(), message.ReplyTo, message.IsForwarded ? 1L : 0L,
+            message.IsEdited ? 1L : 0L, message.IsStarred ? 1L : 0L, message.Reactions);
         if (message.Text != null)
             database.Execute("INSERT INTO message_text (rowid, body) VALUES ($1, $2)", id, TextFolding.Fold(message.Text));
     }

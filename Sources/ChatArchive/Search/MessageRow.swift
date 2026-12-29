@@ -21,13 +21,18 @@ struct MessageRow: View {
                 .frame(width: Theme.Size.nameColumn, alignment: .leading)
                 .help(Text(verbatim: message.senderName ?? ""))
             VStack(alignment: .leading, spacing: Theme.Space.tight) {
-                if message.isForwarded { Text(verbatim: "Forwarded").font(Theme.meta).foregroundStyle(Theme.secondary) }
+                if !marks.isEmpty { Text(verbatim: marks).font(Theme.meta).foregroundStyle(Theme.secondary) }
                 if message.isReply { original }
                 words(of: message)
                     .font(Theme.body)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if message.media != nil { MediaView(message: message) }
+                if let reactions = message.reactions {
+                    Text(verbatim: reactions).font(Theme.meta).foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("Reactions: \(reactions)")
+                }
                 ForEach(message.answers) { answer in
                     link("Answered by \(answer.sender), \(Stamp.full(answer.sentAt))", to: answer)
                         .help("Show the answer")
@@ -39,6 +44,11 @@ struct MessageRow: View {
         .padding(.vertical, Theme.Space.tight)
         .background(isMarked ? Theme.raised : .clear)
         .accessibilityElement(children: message.media == nil && message.original == nil && message.answers.isEmpty ? .combine : .contain)
+    }
+
+    private var marks: String {
+        [(message.isForwarded, "Forwarded"), (message.isEdited, "Edited"), (message.isStarred, "Starred")]
+            .filter(\.0).map(\.1).joined(separator: " · ")
     }
 
     /// What this message answers, in one line.
@@ -68,7 +78,7 @@ struct MessageRow: View {
             return Text(verbatim: title).foregroundStyle(Theme.secondary)
         }
         let body = Text(marked(text)).foregroundStyle(Theme.text)
-        if [.text, .link, .unsupported].contains(message.kind) { return body }
+        if message.kind.speaksForItself { return body }
         return Text("\(Text(verbatim: message.kind.title).foregroundStyle(Theme.secondary))  \(body)")
     }
 
@@ -91,11 +101,14 @@ extension LinkedMessage {
     var line: String {
         guard let text else { return kind.title }
         let start = text.prefix(200).split(whereSeparator: \.isNewline).joined(separator: " ")
-        return [.text, .link, .unsupported].contains(kind) ? start : "\(kind.title)  \(start)"
+        return kind.speaksForItself ? start : "\(kind.title)  \(start)"
     }
 }
 
 extension MessageKind {
+    /// The text is enough without the kind before it.
+    var speaksForItself: Bool { [.text, .link, .call].contains(self) }
+
     var title: String {
         switch self {
         case .text: "Empty message"
@@ -112,6 +125,7 @@ extension MessageKind {
         case .sticker: "Sticker"
         case .poll: "Poll"
         case .system: "System message"
+        case .call: "Call"
         case .unsupported: "Unsupported message"
         }
     }

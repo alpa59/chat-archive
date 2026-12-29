@@ -24,26 +24,33 @@ public actor ArchiveStore {
     private static func prepare(_ database: SQLiteDatabase) throws {
         var version: Int64 = 0
         try database.query("PRAGMA user_version") { version = $0.int(0) ?? 0 }
-        guard version <= 3 else { throw ArchiveError.newerVersion }
+        guard version <= 4 else { throw ArchiveError.newerVersion }
 
         try database.execute("PRAGMA journal_mode = WAL")
         try database.execute("PRAGMA secure_delete = ON")
         try database.execute("PRAGMA foreign_keys = ON")
-        if version == 3 { return }
+        if version == 4 { return }
         try database.transaction {
             if version == 0 { try createFirstTables(database) }
             if version == 1 { try database.execute("ALTER TABLE messages ADD COLUMN media TEXT") }
-            try database.execute("ALTER TABLE messages ADD COLUMN reply_to TEXT")
-            try database.execute("ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0")
-            try database.execute(
-                "CREATE INDEX messages_by_reply ON messages (chat_id, reply_to) WHERE reply_to IS NOT NULL")
-            try database.execute("""
-                CREATE TABLE members (
-                    chat_id INTEGER NOT NULL REFERENCES chats ON DELETE CASCADE, jid TEXT NOT NULL, name TEXT NOT NULL,
-                    PRIMARY KEY (chat_id, jid)) WITHOUT ROWID
-                """)
-            try database.execute("PRAGMA user_version = 3")
+            if version < 3 { try addLinksAndMembers(database) }
+            try database.execute("ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")
+            try database.execute("ALTER TABLE messages ADD COLUMN starred INTEGER NOT NULL DEFAULT 0")
+            try database.execute("ALTER TABLE messages ADD COLUMN reactions TEXT")
+            try database.execute("PRAGMA user_version = 4")
         }
+    }
+
+    private static func addLinksAndMembers(_ database: SQLiteDatabase) throws {
+        try database.execute("ALTER TABLE messages ADD COLUMN reply_to TEXT")
+        try database.execute("ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0")
+        try database.execute(
+            "CREATE INDEX messages_by_reply ON messages (chat_id, reply_to) WHERE reply_to IS NOT NULL")
+        try database.execute("""
+            CREATE TABLE members (
+                chat_id INTEGER NOT NULL REFERENCES chats ON DELETE CASCADE, jid TEXT NOT NULL, name TEXT NOT NULL,
+                PRIMARY KEY (chat_id, jid)) WITHOUT ROWID
+            """)
     }
 
     /// The layout of version 2.
@@ -169,7 +176,10 @@ public actor ArchiveStore {
     func read(_ clause: String, _ values: [SQLiteValue]) throws -> [ArchivedMessage] {
         var messages: [ArchivedMessage] = []
         try database.query(
-            "SELECT id, chat_id, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded FROM messages \(clause)",
+            """
+            SELECT id, chat_id, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded, edited, starred, reactions
+            FROM messages \(clause)
+            """,
             values
         ) { row in
             messages.append(ArchivedMessage(
@@ -182,7 +192,10 @@ public actor ArchiveStore {
                 text: row.text(6),
                 media: row.text(7).flatMap { try? JSONDecoder().decode(MediaFile.self, from: Data($0.utf8)) },
                 replyTo: row.text(8),
-                isForwarded: row.int(9) == 1
+                isForwarded: row.int(9) == 1,
+                isEdited: row.int(10) == 1,
+                isStarred: row.int(11) == 1,
+                reactions: row.text(12)
             ))
         }
         return messages
@@ -278,7 +291,9 @@ public actor ArchiveStore {
         if let existing {
             if existing.sentAt == message.sentAt, existing.senderName == message.senderName,
                existing.kind == message.kind, existing.text == message.text, existing.media == media,
-               existing.replyTo == message.replyTo, existing.isForwarded == message.isForwarded {
+               existing.replyTo == message.replyTo, existing.isForwarded == message.isForwarded,
+               existing.isEdited == message.isEdited, existing.isStarred == message.isStarred,
+               existing.reactions == message.reactions {
                 counts.unchanged += 1
                 return
             }
@@ -288,17 +303,21 @@ public actor ArchiveStore {
             counts.added += 1
         }
         let id = try id("""
-            INSERT INTO messages (chat_id, key, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO messages (chat_id, key, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded, edited,
+                starred, reactions)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT DO UPDATE SET sent_at = excluded.sent_at, sender = excluded.sender, kind = excluded.kind,
                 text = excluded.text, media = excluded.media, reply_to = excluded.reply_to,
-                forwarded = excluded.forwarded RETURNING id
+                forwarded = excluded.forwarded, edited = excluded.edited, starred = excluded.starred,
+                reactions = excluded.reactions RETURNING id
             """, [
                 .integer(chat), .text(message.key), .real(message.sentAt.timeIntervalSinceReferenceDate),
                 .integer(message.isFromMe ? 1 : 0), message.senderName.map { .text($0) } ?? .null,
                 .text(message.kind.rawValue), message.text.map { .text($0) } ?? .null,
                 try media.map { .text(String(decoding: try JSONEncoder().encode($0), as: UTF8.self)) } ?? .null,
                 message.replyTo.map { .text($0) } ?? .null, .integer(message.isForwarded ? 1 : 0),
+                .integer(message.isEdited ? 1 : 0), .integer(message.isStarred ? 1 : 0),
+                message.reactions.map { .text($0) } ?? .null,
             ])
         if let text = message.text {
             try database.execute(

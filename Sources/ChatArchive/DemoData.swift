@@ -81,9 +81,11 @@ enum DemoData {
         for table in [
             "ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZGROUPINFO)",
             """
-            ZWAMESSAGE (Z_PK, ZCHATSESSION, ZGROUPMEMBER, ZISFROMME, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE, ZSTANZAID)
+            ZWAMESSAGE (Z_PK, ZCHATSESSION, ZGROUPMEMBER, ZISFROMME, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE, ZSTANZAID,
+                ZSTARRED, ZPUSHNAME, ZMESSAGEINFO)
             """,
-            "ZWAGROUPMEMBER (Z_PK, ZMEMBERJID, ZCHATSESSION)", "ZWAMEDIAITEM (ZMESSAGE, ZTITLE, ZMEDIALOCALPATH, ZMETADATA)",
+            "ZWAGROUPMEMBER (Z_PK, ZMEMBERJID, ZCHATSESSION)", "ZWAMEDIAITEM (ZMESSAGE, ZTITLE, ZMEDIALOCALPATH, ZMETADATA, ZVCARDNAME, ZVCARDSTRING, ZLATITUDE, ZLONGITUDE)",
+            "ZWAMESSAGEINFO (Z_PK, ZRECEIPTINFO)",
             "ZWAPROFILEPUSHNAME (ZJID, ZPUSHNAME)",
         ] { try database.execute("CREATE TABLE \(table)") }
 
@@ -94,7 +96,7 @@ enum DemoData {
             caption: String? = nil, file: String? = nil, answers: Int64? = nil, forwarded: Bool = false
         ) throws {
             id += 1
-            try database.execute("INSERT INTO ZWAMESSAGE VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+            try database.execute("INSERT INTO ZWAMESSAGE VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)", [
                 .integer(id), .integer(chat), member.map { .integer($0) } ?? .null, .integer(me ? 1 : 0),
                 .real(763_638_060 - minutes * 60), text.map { .text($0) } ?? .null, .integer(type), .text("DEMO\(id)"),
             ])
@@ -102,7 +104,7 @@ enum DemoData {
             let answered = answers.map { [UInt8]("DEMO\($0)".utf8) }.map { [0x2A, UInt8($0.count)] + $0 } ?? []
             let metadata = answered + (forwarded ? [0x88, 0x01, 0x01] : [])
             if caption != nil || file != nil || !metadata.isEmpty {
-                try database.execute("INSERT INTO ZWAMEDIAITEM VALUES (?, ?, ?, unhex(?))", [
+                try database.execute("INSERT INTO ZWAMEDIAITEM VALUES (?, ?, ?, unhex(?), NULL, NULL, NULL, NULL)", [
                     .integer(id), caption.map { .text($0) } ?? .null, file.map { .text($0) } ?? .null,
                     .text(metadata.map { String(format: "%02x", $0) }.joined()),
                 ])
@@ -112,6 +114,15 @@ enum DemoData {
             try database.execute("INSERT INTO ZWACHATSESSION VALUES (?, ?, ?, ?)", [
                 .integer(id), .text(jid), name.map { .text($0) } ?? .null, isGroup ? .integer(1) : .null,
             ])
+        }
+
+        /// Protobuf, for fields below 16 and content below 128 bytes.
+        func field(_ number: UInt8, _ content: [UInt8]) -> [UInt8] { [number << 3 | 2, UInt8(content.count)] + content }
+        func field(_ number: UInt8, _ text: String) -> [UInt8] { field(number, [UInt8](text.utf8)) }
+        func receipt(_ message: Int64, _ bytes: [UInt8]) throws {
+            let hex = bytes.map { String(format: "%02x", $0) }.joined()
+            try database.execute("INSERT INTO ZWAMESSAGEINFO VALUES (?, unhex(?))", [.integer(message), .text(hex)])
+            try database.execute("UPDATE ZWAMESSAGE SET ZMESSAGEINFO = Z_PK WHERE Z_PK = ?", [.integer(message)])
         }
 
         try database.transaction {
@@ -133,6 +144,18 @@ enum DemoData {
             try message(1, "The lighthouse opens at 10", minutes: -8, forwarded: true)
             try message(1, "Is it still there?", minutes: -9, me: true, answers: 9_999_999)
 
+            try message(1, "I moved the booking to Friday", minutes: -20)
+            try database.execute("UPDATE ZWAMESSAGE SET ZSTARRED = 1, ZPUSHNAME = 'OgEB' WHERE Z_PK = ?", [.integer(id)])
+            // Field 7: a heart from Pedro and a thumbs up from the owner.
+            try receipt(id, field(7, field(1, field(2, pedro) + field(3, "❤️")) + field(2, field(2, "👍"))))
+            try message(1, nil, minutes: -21, type: 4, caption: "")
+            try database.execute("UPDATE ZWAMEDIAITEM SET ZVCARDSTRING = ? WHERE ZMESSAGE = ?", [
+                .text("BEGIN:VCARD\nFN:Maria Sousa\nTEL:+351 922 222 222\nEND:VCARD"), .integer(id),
+            ])
+            try message(1, "The lighthouse", minutes: -22, type: 5, caption: "")
+            try database.execute(
+                "UPDATE ZWAMEDIAITEM SET ZLATITUDE = 38.5, ZLONGITUDE = -9.25 WHERE ZMESSAGE = ?", [.integer(id)])
+
             try chat(2, "120363000000000001@g.us", "Book club", isGroup: true)
             let members = [(1, pedro), (2, "4512345678@s.whatsapp.net"), (3, "99@lid")]
             for (member, jid) in members {
@@ -142,6 +165,9 @@ enum DemoData {
             try message(2, "Rødkål efter lighthouse-turen 🚲", minutes: 300, member: 2)
             try message(2, "我们要去灯塔吗", minutes: 280, member: 3)
             try message(2, "Which book is next?", minutes: 270, type: 46, me: true)
+            try receipt(id, field(8, field(2, "Which book is next?")
+                + field(3, field(1, "The lighthouse")) + field(3, field(1, "The windmill"))
+                + field(5, [0x08, 0x00] + field(4, pedro)) + field(6, [0x08, 0x00])))
             try message(2, nil, minutes: 265, type: 66, member: 2)
             try message(2, "Lighthouse again", minutes: 250, member: 1, answers: id - 3)
             try message(2, "pay", minutes: 240, type: 99, member: 3)

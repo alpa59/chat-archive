@@ -16,7 +16,7 @@ The owner's chats sit on a phone, where one search covers little and nothing can
 
 ## Not in the first version
 
-Call history, reactions, sending messages, Android, Windows (see [its own design](2026-12-29-chat-archive-windows-design.md)) and a Danish interface.
+Sending messages, Android, Windows (see [its own design](2026-12-29-chat-archive-windows-design.md)) and a Danish interface.
 
 ## What would make it a failure even if it works
 
@@ -82,15 +82,21 @@ The app sees by itself whether a backup is encrypted, and asks for the backup pa
 - Import is all or nothing: a failure leaves the archive as it was.
 - Importing a phone again adds what is new and updates what changed, with no duplicates.
 - **(call)** A message edited or deleted for everyone follows the phone's current version. A message that is only gone from the phone stays in the archive.
-- Every message row read is accounted for. The result says how many were imported and how many were left out and why. The only reasons are: poll votes, status updates, and rows that belong to no chat.
-- A message type the app does not know is imported, never skipped. Its text or file is shown, or "Unsupported message" when it has neither.
+- Every message row read is accounted for. The result says how many were imported and how many were left out and why. The only reasons are: poll votes (they are shown with their poll), and status updates and rows that belong to no chat when these were not chosen.
+- "Status updates" and "Messages without a chat" are the last two in the list of chats, and are chosen like any other chat.
+- A message type the app does not know is imported, never skipped. It says "Unsupported message" with its type number and its text or file.
 - Photos, videos, voice messages, documents, GIFs and stickers are shown from the iPhone backup and not copied to the archive (decided by the owner on 2026-12-29). The archive keeps where a file is and, when the backup is encrypted, the key of that one file. When the backup is deleted, they can no longer be shown.
 - A photo is small in the conversation and opens full size on a click. One temporary copy exists while a file is open.
 - The result says how many files were not in the backup.
 - A reply shows the start of the message it answers in one line above it, and a message shows who answered it and when below it. A click goes to the other end. Only the link is stored, so the line follows an edited or deleted original. When the original is not in the same chat in the archive: "Answers a message that is not here". These lines are not search hits. (Approved by the owner on 2026-12-29.)
 - A forwarded message says "Forwarded". Who wrote it first is not shown.
 - A group has a list of its members with name and phone number (asked for by the owner on 2026-12-29). It is the phone's list at the latest import, and can include people who have left. A hidden ID gets its number from the phone's contacts, or says "Number hidden".
-- The result says how many replies, forwarded messages and group members were found, because their columns are not confirmed on a real phone. When the columns are missing, the chats are imported without them.
+- As much of the data as possible is shown (asked for by the owner on 2026-12-29), always as text that can be searched, except the marks and reactions:
+  - Reactions are below the message: "❤️ Pedro, 👍 You". **(call)** A reaction stored without a person is taken to be the owner's.
+  - A poll has its options and who chose each. A contact has its name, numbers and email addresses. A location has its name and coordinates, and no map, because a map needs the internet. An automatic message from a company has its text, buttons and links.
+  - "Edited" and "Starred" are next to "Forwarded".
+  - Calls are in their chat: "Missed voice call", "Video call, 12:04". They come from the phone's call list. A call that is no longer in the list says only "Call". Calls with someone who has no chat are only counted. A call list the app cannot read only leaves the calls out.
+- The result says how many of each were found, because their columns are not all confirmed on a real phone. When the columns are missing, the chats are imported without them. Replies, forwarded messages and group members were found on the owner's phone on 2026-12-29.
 - A document that could load something from the internet, such as a web page, is not opened.
 - Names come from, in order: the phone's contacts, the chat's name, the person's own WhatsApp name, the number with +. A group member with only a hidden ID is "Unknown member".
 - Times are shown in the Mac's time zone.
@@ -127,14 +133,19 @@ An encrypted backup, checked against [iphone_backup_decrypt](https://github.com/
 | Table | Columns used |
 |---|---|
 | `ZWACHATSESSION` | `Z_PK`, `ZCONTACTJID`, `ZPARTNERNAME`, `ZGROUPINFO` (not null = group) |
-| `ZWAMESSAGE` | `Z_PK`, `ZCHATSESSION`, `ZGROUPMEMBER`, `ZISFROMME`, `ZMESSAGEDATE`, `ZTEXT`, `ZMESSAGETYPE`, `ZSTANZAID` |
+| `ZWAMESSAGE` | `Z_PK`, `ZCHATSESSION`, `ZGROUPMEMBER`, `ZISFROMME`, `ZMESSAGEDATE`, `ZTEXT`, `ZMESSAGETYPE`, `ZSTANZAID`; optional: `ZFROMJID`, `ZSTARRED`, `ZPUSHNAME` (see below), `ZMESSAGEINFO` |
+| `ZWAMESSAGEINFO` (optional) | `Z_PK`, `ZRECEIPTINFO` (see below) |
 | `ZWAGROUPMEMBER` | `Z_PK`, `ZMEMBERJID`, `ZCHATSESSION` (optional, from general knowledge) |
-| `ZWAMEDIAITEM` | `ZMESSAGE`, `ZTITLE` (caption), `ZMEDIALOCALPATH` (in the backup under `Message/`), `ZMETADATA` (optional, see below) |
+| `ZWAMEDIAITEM` | `ZMESSAGE`, `ZTITLE` (caption), `ZMEDIALOCALPATH` (in the backup under `Message/`), optional: `ZMETADATA` (see below), `ZVCARDNAME`, `ZVCARDSTRING`, `ZLATITUDE`, `ZLONGITUDE` |
 | `ZWAPROFILEPUSHNAME` | `ZJID`, `ZPUSHNAME` |
 
 `ContactsV2.sqlite` (optional): `ZWAADDRESSBOOKCONTACT` with `ZWHATSAPPID`, `ZFULLNAME` and, in newer versions, `ZLID`. `ZWHATSAPPID` may lack the `@s.whatsapp.net` ending.
 
-`ZMETADATA` is protobuf, read 2026-12-29 from the exporter and [iLEAPP](https://github.com/abrignoni/iLEAPP). Field 5 is the `ZSTANZAID` of the message answered (both agree). Field 17 is how many times it was forwarded (iLEAPP only, seen on 2 messages).
+`ZMETADATA` is protobuf, read 2026-12-29 from the exporter and [iLEAPP](https://github.com/abrignoni/iLEAPP). Field 5 is the `ZSTANZAID` of the message answered (both agree). Field 17 is how many times it was forwarded (iLEAPP only, seen on 2 messages). Field 24, then 1, is a business message: 6 is the text and 8 the buttons.
+
+`ZRECEIPTINFO` is protobuf too, from the same two sources. Field 7 has the reactions: 1 with a person, 2 without one, 3 the counts in a channel. Field 8 has the poll: 2 the question, 3 the options, 5 the votes, 6 the owner's vote. `ZPUSHNAME` of a message is protobuf in base64, and field 7 is there when the message was edited.
+
+`CallHistory.sqlite` (optional, from iLEAPP): `ZWACDCALLEVENT` with `ZCALLIDSTRING` (the `ZSTANZAID` of the message in the chat), `ZDATE`, `ZDURATION`, `ZOUTCOME` (1 missed, 4 declined), `ZGROUPJIDSTRING` and `ZGROUPCALLCREATORUSERJIDSTRING`; `ZWAAGGREGATECALLEVENT` with `ZVIDEO` and `ZINCOMING`; `ZWACDCALLEVENTPARTICIPANT` with `ZJIDSTRING`.
 
 `ZMESSAGEDATE` is seconds since 2001-01-01 UTC.
 
@@ -151,6 +162,7 @@ An encrypted backup, checked against [iphone_backup_decrypt](https://github.com/
 | 15 | Sticker | yes |
 | 19 | Text from a business template | no, from iLEAPP |
 | 46, 66 | Poll, poll vote | yes |
+| 59 | Call | no, but 209 of 520 matched the call list on the owner's phone on 2026-12-29 |
 
 The "no" rows are from general knowledge and must be checked on the first real import.
 

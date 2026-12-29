@@ -22,7 +22,7 @@ public sealed class ImportService(ArchiveStore store, string workFolder)
             databases = extraction.Databases;
             var sources = databases.Select(files =>
             {
-                using var reader = new WhatsAppReader(files.Chats, files.Contacts);
+                using var reader = new WhatsAppReader(files.Chats, files.Contacts, files.Calls);
                 return new PreparedSource(files.Variant, reader.Chats(), store.ImportedChats(backup.DeviceId, files.Variant));
             }).ToList();
             return new PreparedImport(backup, sources, extraction.WithoutChats);
@@ -51,11 +51,11 @@ public sealed class ImportService(ArchiveStore store, string workFolder)
             var (counts, summary) = store.ImportMessages(prepared.Backup, sources, (source, deliver) =>
             {
                 progress(done, total);
-                using var reader = new WhatsAppReader(files[source.Variant].Chats, files[source.Variant].Contacts);
+                using var reader = new WhatsAppReader(files[source.Variant].Chats, files[source.Variant].Contacts, files[source.Variant].Calls);
                 return reader.Messages(source.Chats.Select(c => c.Jid).ToHashSet(), message =>
                 {
                     deliver(message);
-                    if (++done % 1_000 == 0) progress(done, total);
+                    if (++done % 1_000 == 0) progress(Math.Min(done, total), total); // Calls without a message are not in the total.
                 });
             });
             return new ImportResult(counts, summary);

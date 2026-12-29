@@ -112,7 +112,8 @@ static class Ui
     {
         MessageKind.Text => "Empty message", MessageKind.Voice => "Voice message", MessageKind.GroupEvent => "Group event",
         MessageKind.Gif => "GIF", MessageKind.Deleted => "Message deleted", MessageKind.System => "System message",
-        MessageKind.Unsupported => "Unsupported message", _ => kind.ToString(),
+        MessageKind.Unsupported => "Unsupported message", // Call and the rest are named as they are.
+        _ => kind.ToString(),
     };
 
     public static string Words(ImportException error) => error.Kind switch

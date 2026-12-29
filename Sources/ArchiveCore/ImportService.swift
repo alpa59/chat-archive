@@ -67,7 +67,7 @@ public actor ImportService {
             progress(done, total)
             return try WhatsAppReader(files).messages(in: Set(source.chats.map(\.jid))) { message in
                 if done.isMultiple(of: 1_000) {
-                    progress(done, total)
+                    progress(min(done, total), total) // Calls without a message are not in the total.
                     try Task.checkCancellation()
                 }
                 try deliver(message)

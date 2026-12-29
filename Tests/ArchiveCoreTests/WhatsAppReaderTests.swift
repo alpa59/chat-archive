@@ -17,6 +17,7 @@ import Testing
         leavingOut: Set<String> = [],
         hiddenIDColumn: Bool = true,
         contacts: ((ContactsDatabase) throws -> Void)? = nil,
+        calls: ((CallsDatabase) throws -> Void)? = nil,
         _ fill: (ChatDatabase) throws -> Void
     ) throws -> Result {
         try Fixtures.withTemporaryFolder { folder in
@@ -25,8 +26,11 @@ import Testing
             try fill(ChatDatabase(at: chatsURL, leavingOut: leavingOut))
             try contacts?(ContactsDatabase(at: contactsURL, hasHiddenIDs: hiddenIDColumn))
 
+            let callsURL = folder.appending(path: "CallHistory.sqlite")
+            try calls?(CallsDatabase(at: callsURL))
             let reader = try WhatsAppReader(ExtractedDatabases(
-                variant: .personal, chats: chatsURL, contacts: contacts == nil ? nil : contactsURL))
+                variant: .personal, chats: chatsURL, contacts: contacts == nil ? nil : contactsURL,
+                calls: calls == nil ? nil : callsURL))
             var result = Result()
             result.chats = try reader.chats()
             result.summary = try reader.messages(in: Set(result.chats.map(\.jid))) { result.messages.append($0) }
@@ -187,6 +191,7 @@ import Testing
             try $0.message(1, chat: 1, "a", type: 99)
         }
         #expect(result.messages.map(\.kind) == [.unsupported])
+        #expect(result.messages.map(\.text) == ["Type 99: a"])
         #expect(result.summary.unknownTypes == [99: 1])
     }
 
@@ -205,22 +210,26 @@ import Testing
         }
         var expected = ReadSummary()
         expected.read = 7
-        expected.delivered = 2
+        expected.delivered = 6
         expected.pollVotes = 1
-        expected.statusUpdates = 1
-        expected.withoutChat = 3
         expected.unknownTypes = [99: 1]
         #expect(result.summary == expected)
-        #expect(result.messages.count == 2)
-        #expect(result.chats.map(\.messageCount) == [2])
+        #expect(result.messages.count == 6)
+        #expect(result.chats.map(\.messageCount) == [2, 1, 3])
+        #expect(result.chats.dropFirst().map(\.name) == ["Status updates", "Messages without a chat"])
     }
 
-    @Test func statusUpdatesAreNotAChat() throws {
+    @Test func statusUpdatesAreOneChatWithTheirSenders() throws {
         let result = try read {
             try $0.chat(1, "status@broadcast")
-            try $0.message(1, chat: 1, "status")
+            try $0.chat(2, "351911111111@status")
+            try $0.message(1, chat: 1, "a", date: 1)
+            try $0.message(2, chat: 2, "b", date: 2)
+            try $0.database.execute("UPDATE ZWAMESSAGE SET ZFROMJID = ? WHERE Z_PK = 1", [.text(pedro)])
         }
-        #expect(result.chats == [])
+        #expect(result.chats.map(\.messageCount) == [2])
+        #expect(result.chats.first?.lastMessageAt == Date(timeIntervalSinceReferenceDate: 2))
+        #expect(result.messages.map(\.senderName) == ["+4512345678", "+351911111111"])
     }
 
     @Test func onlyChosenChatsAreRead() throws {
@@ -238,6 +247,15 @@ import Testing
             let summary = try reader.messages(in: [pedro]) { texts.append($0.text) }
             #expect(texts == ["chosen"])
             #expect(summary.read == 1)
+
+            try database.chat(3, "status@broadcast")
+            try database.message(3, chat: 3, "status")
+            try database.message(4, chat: nil, "lost")
+            let more = try reader.messages(in: [pedro]) { _ in }
+            #expect(more.read == 3)
+            #expect(more.delivered == 1)
+            #expect(more.statusUpdates == 1)
+            #expect(more.withoutChat == 1)
         }
     }
 
@@ -266,8 +284,8 @@ import Testing
         }
         #expect(result.messages.map(\.replyTo) == [nil, "ID1", nil, nil])
         #expect(result.messages.map(\.isForwarded) == [false, true, true, false])
-        #expect(result.summary.replies == 1)
-        #expect(result.summary.forwarded == 2)
+        #expect(result.summary.found[.replies] == 1)
+        #expect(result.summary.found[.forwarded] == 2)
     }
 
     @Test(arguments: [
@@ -275,7 +293,7 @@ import Testing
     ])
     func damagedMetadataIsNoReply(hex: String) {
         let bytes = stride(from: 0, to: hex.count, by: 2).map { UInt8(hex.dropFirst($0).prefix(2), radix: 16)! }
-        let link = WhatsAppReader.link(Data(bytes))
+        let link = WhatsAppFormats.link(Data(bytes))
         #expect(link.replyTo == nil)
         #expect(!link.isForwarded)
     }
@@ -298,12 +316,120 @@ import Testing
         ], []])
     }
 
-    @Test func chatsAreReadWithoutReplyAndMemberColumns() throws {
-        let result = try read(leavingOut: ["ZWAMEDIAITEM.ZMETADATA", "ZWAGROUPMEMBER.ZCHATSESSION"]) {
+    @Test func chatsAreReadWithoutTheExtraColumns() throws {
+        let result = try read(leavingOut: [
+            "ZWAMEDIAITEM.ZMETADATA", "ZWAGROUPMEMBER.ZCHATSESSION", "ZWAMESSAGEINFO", "ZWAMESSAGE.ZFROMJID",
+            "ZWAMESSAGE.ZSTARRED", "ZWAMESSAGE.ZPUSHNAME", "ZWAMESSAGE.ZMESSAGEINFO", "ZWAMEDIAITEM.ZVCARDNAME",
+            "ZWAMEDIAITEM.ZVCARDSTRING", "ZWAMEDIAITEM.ZLATITUDE", "ZWAMEDIAITEM.ZLONGITUDE",
+        ]) {
             try $0.chat(1, group, isGroup: true)
             try $0.message(1, chat: 1, "a")
         }
         #expect(result.messages.map(\.text) == ["a"])
         #expect(result.chats.map(\.members) == [[]])
+    }
+
+    @Test func reactionsHaveNamesInOrder() throws {
+        let result = try read(contacts: { try $0.contact(pedro, "Pedro") }) {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "a")
+            try $0.receipt(1, Packed.message(7,
+                Packed.message(2, Packed.text(1, "K2"), Packed.text(2, "👍"), Packed.number(3, 2_000)),
+                Packed.message(1, Packed.text(1, "K1"), Packed.text(2, pedro), Packed.text(3, "❤️"), Packed.number(4, 1_000)),
+                Packed.message(1, Packed.text(1, "K3"), Packed.text(2, pedro), Packed.text(3, "")))) // Taken back.
+            try $0.message(2, chat: 1, "b")
+            try $0.receipt(2, Packed.message(7, Packed.message(3, Packed.message(1, Packed.text(1, "🚲"), Packed.number(2, 12)))))
+            try $0.message(3, chat: 1, "c")
+            try $0.receipt(3, Packed.message(2, Packed.text(1, "x")))
+        }
+        #expect(result.messages.map(\.reactions) == ["❤️ Pedro, 👍 You", "🚲 12", nil])
+        #expect(result.summary.found == [.reactions: 2])
+    }
+
+    @Test func pollsShowWhoChoseWhat() throws {
+        let result = try read(contacts: { try $0.contact(pedro, "Pedro", hiddenID: "77") }) {
+            try $0.chat(1, group, isGroup: true)
+            try $0.message(1, chat: 1, "Which book?", type: 46)
+            try $0.receipt(1, Packed.message(8,
+                Packed.text(2, "Which book?"), Packed.message(3, Packed.text(1, "The lighthouse")),
+                Packed.message(3, Packed.text(1, "The windmill")), Packed.message(3, Packed.text(1, "Neither")),
+                Packed.message(5, Packed.number(1, 0), Packed.number(1, 1), Packed.text(4, "77@lid")),
+                Packed.message(6, Packed.number(1, 1), Packed.number(1, 9))))
+            try $0.message(2, chat: 1, "Old poll", type: 46)
+        }
+        #expect(result.messages.map(\.text) == [
+            "Which book?\n• The lighthouse: Pedro\n• The windmill: Pedro, You\n• Neither", "Old poll",
+        ])
+        #expect(result.summary.found == [.polls: 1])
+    }
+
+    @Test func contactsPlacesAndBusinessMessagesHaveText() throws {
+        let cards = "BEGIN:VCARD\r\nN:Sousa;Maria;;;\r\nFN:Maria Sousa\\, Lisbon\r\nitem1.TEL;waid=351911111111:+351 911 111 111\r\n"
+            + "EMAIL:maria@\r\n example.com\r\nEND:VCARD_$!<VCard-Separator>!$_BEGIN:VCARD\nFN:Jens\nEND:VCARD"
+        let result = try read {
+            try $0.chat(1, pedro)
+            for (id, type) in [(1, 4), (2, 4), (3, 5), (4, 5), (5, 19)] as [(Int64, Int64)] {
+                try $0.message(id, chat: 1, type: type, title: id == 3 ? "The lighthouse" : "", metadata: id == 5
+                    ? Packed.message(24, Packed.message(1, Packed.text(6, "Your parcel is on its way"),
+                        Packed.message(8, Packed.message(2, Packed.text(1, "Follow it"), Packed.text(2, "https://example.com")))))
+                    : nil)
+            }
+            try $0.database.execute("UPDATE ZWAMEDIAITEM SET ZVCARDNAME = 'x', ZVCARDSTRING = ? WHERE ZMESSAGE = 1", [.text(cards)])
+            try $0.database.execute("UPDATE ZWAMEDIAITEM SET ZVCARDNAME = 'Only a name' WHERE ZMESSAGE = 2")
+            try $0.database.execute("UPDATE ZWAMEDIAITEM SET ZLATITUDE = 38.5, ZLONGITUDE = -9.25 WHERE ZMESSAGE = 3")
+        }
+        #expect(result.messages.map(\.text) == [
+            "Maria Sousa, Lisbon: +351 911 111 111, maria@example.com\nJens", "Only a name",
+            "The lighthouse\n38.50000, -9.25000", nil, "Your parcel is on its way\n[Follow it]\nhttps://example.com",
+        ])
+        #expect(result.summary.found == [.contacts: 2, .places: 1, .business: 1])
+    }
+
+    @Test func editedAndStarredAreMarked() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "a")
+            try $0.message(2, chat: 1, "b")
+            // Field 7 with one byte, then field 1 only.
+            try $0.database.execute("UPDATE ZWAMESSAGE SET ZPUSHNAME = 'OgEB', ZSTARRED = 1 WHERE Z_PK = 1")
+            try $0.database.execute("UPDATE ZWAMESSAGE SET ZPUSHNAME = 'CAE=', ZSTARRED = 0 WHERE Z_PK = 2")
+        }
+        #expect(result.messages.map(\.isEdited) == [true, false])
+        #expect(result.messages.map(\.isStarred) == [true, false])
+    }
+
+    @Test func callsAreShownInTheirChat() throws {
+        let result = try read(contacts: { try $0.contact(pedro, "Pedro", hiddenID: "77") }, calls: {
+            try $0.call(1, with: pedro, stanza: "ID1", outcome: 1)
+            try $0.call(2, with: "77@lid", stanza: "ELSEWHERE", date: 50, seconds: 724, isVideo: true, isIncoming: false)
+            try $0.call(3, with: "4599999999@s.whatsapp.net", stanza: "NOCHAT")
+            try $0.call(4, with: pedro, stanza: nil, date: 60, outcome: 4, group: group)
+            try $0.call(5, with: pedro, stanza: "GROUP2", date: 70, seconds: 3_725, group: group)
+        }) {
+            try $0.chat(1, pedro)
+            try $0.chat(2, group, isGroup: true)
+            try $0.message(1, chat: 1, type: 59)
+            try $0.message(2, chat: 1, type: 59)
+            try $0.message(3, chat: 2, "a")
+        }
+        #expect(result.messages.map(\.text) == [
+            "Missed voice call", "Call", "a", "Voice call, declined", "Video call, 12:04", "Voice call, 1:02:05",
+        ])
+        #expect(result.messages.map(\.kind) == [.call, .call, .text, .call, .call, .call])
+        #expect(result.messages.map(\.chatJID) == [pedro, pedro, group, group, pedro, group])
+        #expect(result.messages.map(\.senderName) == ["Pedro", "Pedro", "Unknown member", "Pedro", nil, "Pedro"])
+        #expect(result.summary.found == [.calls: 5])
+        #expect(result.summary.callsWithoutChat == 1)
+        #expect(result.summary.read == 6)
+        #expect(result.summary.delivered == 6)
+        #expect(result.summary.unknownTypes.isEmpty)
+    }
+
+    @Test func unknownCallListLeavesTheChatsAlone() throws {
+        let result = try read(calls: { try $0.database.execute("DROP TABLE ZWACDCALLEVENT") }) {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "a")
+        }
+        #expect(result.messages.map(\.text) == ["a"])
     }
 }

@@ -16,7 +16,8 @@ public static class DiagnosticReport
         {
             lines.Add($"Read: {summary.Read}, imported: {summary.Delivered}, poll votes: {summary.PollVotes}, "
                 + $"status updates: {summary.StatusUpdates}, without chat: {summary.WithoutChat}, "
-                + $"replies: {summary.Replies}, forwarded: {summary.Forwarded}");
+                + $"calls without chat: {summary.CallsWithoutChat}");
+            lines.Add(string.Join(", ", Enum.GetValues<Extra>().Select(e => $"{e}: {summary.Found.GetValueOrDefault(e)}")));
             lines.AddRange(summary.UnknownTypes.OrderBy(t => t.Key).Select(t => $"Unknown type {t.Key}: {t.Value}"));
         }
         return string.Join(Environment.NewLine, lines);

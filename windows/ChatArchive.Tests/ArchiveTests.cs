@@ -118,13 +118,32 @@ public sealed class ArchiveTests : IDisposable
             foreach (var sql in new[]
             {
                 "DROP TABLE members", "DROP INDEX messages_by_reply", "ALTER TABLE messages DROP COLUMN reply_to",
-                "ALTER TABLE messages DROP COLUMN forwarded", "PRAGMA user_version = 2",
+                "ALTER TABLE messages DROP COLUMN forwarded", "ALTER TABLE messages DROP COLUMN edited",
+                "ALTER TABLE messages DROP COLUMN starred", "ALTER TABLE messages DROP COLUMN reactions", "PRAGMA user_version = 2",
             }) file.Execute(sql);
         using var upgraded = new ArchiveStore(other.Path);
         Assert.Equal(new ImportCounts(0, 1, 1, 0), Import(upgraded,
             [Message("Q in x", "question", date: 1), Message("A out ", "answer", date: 2, replyTo: "Q", forwarded: true)]));
         var answer = upgraded.Messages(upgraded.Chats(null)[0].Id, null, 10)[1];
         Assert.Equal(("question", true), (upgraded.Links(answer).Original?.Text, answer.IsForwarded));
+    }
+
+    [Fact] public void MarksAreAddedToAnArchiveOfVersion3()
+    {
+        using var other = new TempFolder();
+        using (var old = new ArchiveStore(other.Path)) Import(old, [Message("1", "a")]);
+        using (var file = new SqliteFile(other.At("Archive.sqlite")))
+            foreach (var sql in new[]
+            {
+                "ALTER TABLE messages DROP COLUMN edited", "ALTER TABLE messages DROP COLUMN starred",
+                "ALTER TABLE messages DROP COLUMN reactions", "PRAGMA user_version = 3",
+            }) file.Execute(sql);
+        using var upgraded = new ArchiveStore(other.Path);
+        var message = Message("1", "a") with { IsEdited = true, IsStarred = true, Reactions = "👍 You" };
+        Assert.Equal(new ImportCounts(0, 1, 0, 0), Import(upgraded, [message]));
+        Assert.Equal(new ImportCounts(0, 0, 1, 0), Import(upgraded, [message]));
+        var read = Assert.Single(upgraded.Messages(upgraded.Chats(null)[0].Id, null, 10));
+        Assert.Equal((true, true, "👍 You"), (read.IsEdited, read.IsStarred, read.Reactions));
     }
 
     [Fact] public void MembersFollowThePhoneAndGoWithIt()
@@ -147,7 +166,7 @@ public sealed class ArchiveTests : IDisposable
     {
         using var other = new TempFolder();
         new ArchiveStore(other.Path).Dispose();
-        using (var file = new SqliteFile(other.At("Archive.sqlite"))) file.Execute("PRAGMA user_version = 4");
+        using (var file = new SqliteFile(other.At("Archive.sqlite"))) file.Execute("PRAGMA user_version = 5");
         Assert.Throws<NewerArchiveException>(() => new ArchiveStore(other.Path));
     }
 

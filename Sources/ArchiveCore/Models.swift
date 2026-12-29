@@ -43,7 +43,7 @@ public struct SourceMember: Equatable, Sendable {
 
 public enum MessageKind: String, Sendable {
     case text, photo, video, voice, contact, location, groupEvent, link, document, gif, deleted, sticker, poll
-    case system, unsupported
+    case system, unsupported, call
 
     var hasFile: Bool { [.photo, .video, .voice, .document, .gif, .sticker].contains(self) }
 }
@@ -62,17 +62,29 @@ public struct SourceMessage: Equatable, Sendable {
     /// WhatsApp's ID of the message this one answers.
     var replyTo: String?
     var isForwarded = false
+    var isEdited = false
+    var isStarred = false
+    /// Ready to show, "❤️ Pedro, 👍 You".
+    var reactions: String?
+}
+
+/// What was recognised in the messages. The result shows each with its count, because the owner's phone is the only real test.
+public enum Extra: String, CaseIterable, Sendable {
+    case replies = "Replies", forwarded = "Forwarded", reactions = "Reactions", polls = "Polls", calls = "Calls"
+    case contacts = "Contacts", places = "Places", edited = "Edited", starred = "Starred", business = "Business"
 }
 
 /// `read` is always the sum of `delivered` and the three reasons for leaving a row out.
+/// A call that only the phone's call list has counts as a row.
 public struct ReadSummary: Equatable, Sendable {
     public var read = 0
     public var delivered = 0
     public var pollVotes = 0
     public var statusUpdates = 0
     public var withoutChat = 0
-    public var replies = 0
-    public var forwarded = 0
+    public var found: [Extra: Int] = [:]
+    /// Calls with someone who has no chat on the phone.
+    public var callsWithoutChat = 0
     /// WhatsApp's type number and how many messages had it. These are delivered as `.unsupported`.
     public var unknownTypes: [Int: Int] = [:]
 
@@ -84,8 +96,8 @@ public struct ReadSummary: Equatable, Sendable {
         total.pollVotes += other.pollVotes
         total.statusUpdates += other.statusUpdates
         total.withoutChat += other.withoutChat
-        total.replies += other.replies
-        total.forwarded += other.forwarded
+        total.found.merge(other.found, uniquingKeysWith: +)
+        total.callsWithoutChat += other.callsWithoutChat
         total.unknownTypes.merge(other.unknownTypes, uniquingKeysWith: +)
     }
 }
@@ -130,6 +142,9 @@ public struct ArchivedMessage: Identifiable, Equatable, Sendable {
     /// WhatsApp's ID of the message this one answers.
     var replyTo: String?
     public var isForwarded = false
+    public var isEdited = false
+    public var isStarred = false
+    public var reactions: String?
     /// The message this one answers, when it is in the archive.
     public var original: LinkedMessage?
     /// Oldest first.

@@ -45,7 +45,7 @@ It only reads. It cannot send messages, and it changes nothing on the iPhone or 
 ### Good to know first
 
 - **Version 1.0.0 is new.** The Windows program has been tested automatically with invented chats, but not yet with a real iPhone on a real PC. If something fails, please [report it](../../issues/new).
-- It does not work with Android, and it does not include calls or reactions.
+- It does not work with Android.
 - WhatsApp can change how it stores chats. The app then says so and imports nothing, until it is updated.
 
 ## Contents
@@ -121,9 +121,11 @@ The app shows what was imported and what to put back.
 - **Previous** and **Next** go through the hits, or use ⌘G and ⇧⌘G.
 - Narrow the search by chat and date, and by phone when there is more than one.
 - Click a photo to see it large. Voice messages, videos and documents open from the chat.
-- A reply shows the message it answers, and a message shows who answered it. Click either line to go to the other. Forwarded messages are marked.
+- A reply shows the message it answers, and a message shows who answered it. Click either line to go to the other. Forwarded, edited and starred messages are marked.
+- Reactions, poll votes, shared contacts, places and calls are shown as text in the chat.
+- **Status updates** and **Messages without a chat** are at the end of the list when you choose chats. Tick them to include them.
 - In a group, click **Members** to see names and phone numbers.
-- Chats imported with an earlier version get replies and members when you import them again.
+- Chats imported with an earlier version get all of this when you import them again.
 - For newer messages, choose **Phones > Import again**.
 
 ### Where the chats are, and how to delete them
@@ -201,9 +203,11 @@ The app shows what was imported and what to put back.
 - Narrow the search with the chat menu and the dates. With more than one phone, there is also a phone menu.
 - Without a search word you can read whole chats.
 - Click a small photo to see it large. Voice messages, videos and documents have **Save a copy**.
-- A reply shows the message it answers, and a message shows who answered it. Click either line to go to the other. Forwarded messages are marked.
+- A reply shows the message it answers, and a message shows who answered it. Click either line to go to the other. Forwarded, edited and starred messages are marked.
+- Reactions, poll votes, shared contacts, places and calls are shown as text in the chat.
+- **Status updates** and **Messages without a chat** are at the end of the list when you choose chats. Tick them to include them.
 - In a group, click **Members** to see names and phone numbers.
-- Chats imported with an earlier version get replies and members when you import them again.
+- Chats imported with an earlier version get all of this when you import them again.
 
 ![Searching on Windows](docs/images/windows-4-search.png)
 

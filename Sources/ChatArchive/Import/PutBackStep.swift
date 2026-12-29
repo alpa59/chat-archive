@@ -38,9 +38,12 @@ struct ResultView: View {
             if result.counts.filesMissing > 0 {
                 line("Photos and other files not in the backup: \(result.counts.filesMissing.formatted())")
             }
-            line("Replies found: \(result.summary.replies.formatted()), "
-                + "forwarded messages: \(result.summary.forwarded.formatted()), "
-                + "group members: \(result.counts.members.formatted())")
+            line("Found: " + (Extra.allCases.map { ($0.rawValue, result.summary.found[$0] ?? 0) }
+                + [("Group members", result.counts.members)])
+                .map { "\($0.0.lowercased()) \($0.1.formatted())" }.joined(separator: ", "))
+            if result.summary.callsWithoutChat > 0 {
+                line("Calls with someone who has no chat here: \(result.summary.callsWithoutChat.formatted())")
+            }
             if !result.summary.unknownTypes.isEmpty {
                 line("\(messages(result.summary.unknownTypes.values.reduce(0, +))) of a type this app does not know, "
                     + "kept with their text (\(types))")

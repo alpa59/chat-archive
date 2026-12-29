@@ -58,19 +58,35 @@ public sealed record Member(string Jid, string Name)
 public enum MessageKind
 {
     Text, Photo, Video, Voice, Contact, Location, GroupEvent, Link, Document, Gif, Deleted, Sticker, Poll, System, Unsupported,
+    Call,
 }
+
+/// What was recognised in the messages. The result shows each with its count, because the owner's phone is the only real test.
+public enum Extra { Replies, Forwarded, Reactions, Polls, Calls, Contacts, Places, Edited, Starred, Business }
 
 /// `Key` is the same for the same message in every backup. `MediaPath` is the file's path on the phone.
 /// `ReplyTo` is WhatsApp's ID of the message this one answers.
 public sealed record SourceMessage(string Key, string ChatJid, double SentAt, bool IsFromMe, string? SenderName,
-    MessageKind Kind, string? Text, string? MediaPath, string? ReplyTo = null, bool IsForwarded = false);
+    MessageKind Kind, string? Text, string? MediaPath, string? ReplyTo = null, bool IsForwarded = false)
+{
+    public bool IsEdited { get; init; }
+    public bool IsStarred { get; init; }
+    /// Ready to show, "❤️ Pedro, 👍 You".
+    public string? Reactions { get; init; }
+}
 
 /// `Read` is always the sum of `Delivered` and the three reasons for leaving a row out.
+/// A call that only the phone's call list has counts as a row.
 public sealed class ReadSummary
 {
-    public int Read, Delivered, PollVotes, StatusUpdates, WithoutChat, Replies, Forwarded;
+    public int Read, Delivered, PollVotes, StatusUpdates, WithoutChat;
+    /// Calls with someone who has no chat on the phone.
+    public int CallsWithoutChat;
+    public Dictionary<Extra, int> Found { get; } = [];
     /// WhatsApp's type number and how many messages had it. These are delivered as Unsupported.
     public Dictionary<long, int> UnknownTypes { get; } = [];
+
+    internal void Count(Extra extra, int by = 1) => Found[extra] = Found.GetValueOrDefault(extra) + by;
 
     internal void Add(ReadSummary other)
     {
@@ -79,8 +95,8 @@ public sealed class ReadSummary
         PollVotes += other.PollVotes;
         StatusUpdates += other.StatusUpdates;
         WithoutChat += other.WithoutChat;
-        Replies += other.Replies;
-        Forwarded += other.Forwarded;
+        CallsWithoutChat += other.CallsWithoutChat;
+        foreach (var (extra, count) in other.Found) Count(extra, count);
         foreach (var (type, count) in other.UnknownTypes) UnknownTypes[type] = UnknownTypes.GetValueOrDefault(type) + count;
     }
 }
@@ -98,7 +114,12 @@ public sealed record ArchivedChat(long Id, long PhoneId, string Jid, string Name
 }
 
 public sealed record ArchivedMessage(long Id, long ChatId, double SentAt, bool IsFromMe, string? SenderName,
-    MessageKind Kind, string? Text, MediaFile? Media, string? ReplyTo = null, bool IsForwarded = false);
+    MessageKind Kind, string? Text, MediaFile? Media, string? ReplyTo = null, bool IsForwarded = false)
+{
+    public bool IsEdited { get; init; }
+    public bool IsStarred { get; init; }
+    public string? Reactions { get; init; }
+}
 
 /// A message with both ends of its replies. `Original` is null when it is not in the archive, `Answers` are oldest first.
 public sealed record MessageLinks(ArchivedMessage? Original, IReadOnlyList<ArchivedMessage> Answers);

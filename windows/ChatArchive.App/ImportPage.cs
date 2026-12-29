@@ -245,8 +245,11 @@ sealed class ImportPage : UserControl
         };
         if (counts.FilesMissing > 0)
             lines.Add(Ui.Text($"Photos and other files not in the backup: {Ui.Count(counts.FilesMissing)}", "Secondary"));
-        lines.Add(Ui.Text($"Replies found: {Ui.Count(summary.Replies)}, forwarded messages: {Ui.Count(summary.Forwarded)}, "
-            + $"group members: {Ui.Count(counts.Members)}", "Secondary"));
+        lines.Add(Ui.Text("Found: " + string.Join(", ", Enum.GetValues<Extra>()
+            .Select(e => $"{e.ToString().ToLowerInvariant()} {Ui.Count(summary.Found.GetValueOrDefault(e))}")
+            .Append($"group members {Ui.Count(counts.Members)}")), "Secondary"));
+        if (summary.CallsWithoutChat > 0)
+            lines.Add(Ui.Text($"Calls with someone who has no chat here: {Ui.Count(summary.CallsWithoutChat)}", "Secondary"));
         if (summary.UnknownTypes.Count > 0)
             lines.Add(Ui.Text($"{Messages(summary.UnknownTypes.Values.Sum())} of a type this app does not know, kept with their text ("
                 + string.Join(", ", summary.UnknownTypes.OrderBy(t => t.Key).Select(t => $"type {t.Key}: {Ui.Count(t.Value)}")) + ")", "Secondary"));

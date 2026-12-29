@@ -197,9 +197,11 @@ sealed class ChatDatabase : IDisposable
     static readonly (string Table, string[] Columns)[] Tables =
     [
         ("ZWACHATSESSION", ["Z_PK", "ZCONTACTJID", "ZPARTNERNAME", "ZGROUPINFO"]),
-        ("ZWAMESSAGE", ["Z_PK", "ZCHATSESSION", "ZGROUPMEMBER", "ZISFROMME", "ZMESSAGEDATE", "ZTEXT", "ZMESSAGETYPE", "ZSTANZAID"]),
+        ("ZWAMESSAGE", ["Z_PK", "ZCHATSESSION", "ZGROUPMEMBER", "ZISFROMME", "ZMESSAGEDATE", "ZTEXT", "ZMESSAGETYPE", "ZSTANZAID",
+            "ZFROMJID", "ZSTARRED", "ZPUSHNAME", "ZMESSAGEINFO"]),
+        ("ZWAMESSAGEINFO", ["Z_PK", "ZRECEIPTINFO"]),
         ("ZWAGROUPMEMBER", ["Z_PK", "ZMEMBERJID", "ZCHATSESSION"]),
-        ("ZWAMEDIAITEM", ["ZMESSAGE", "ZTITLE", "ZMEDIALOCALPATH", "ZMETADATA"]),
+        ("ZWAMEDIAITEM", ["ZMESSAGE", "ZTITLE", "ZMEDIALOCALPATH", "ZMETADATA", "ZVCARDNAME", "ZVCARDSTRING", "ZLATITUDE", "ZLONGITUDE"]),
         ("ZWAPROFILEPUSHNAME", ["ZJID", "ZPUSHNAME"]),
     ];
 
@@ -227,14 +229,39 @@ sealed class ChatDatabase : IDisposable
     public void Message(long id, long? chat, string? body = null, long type = 0, double? date = 0, bool fromMe = false,
         long? member = null, string? title = null, string? file = null, bool withoutId = false, string? metadata = null)
     {
-        File.Execute("INSERT INTO ZWAMESSAGE VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        File.Execute("""
+            INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZGROUPMEMBER, ZISFROMME, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE, ZSTANZAID)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            """,
             id, chat, member, fromMe ? 1L : 0L, date, body, type, withoutId ? null : "ID" + id);
         if (title != null || file != null || metadata != null)
-            File.Execute("INSERT INTO ZWAMEDIAITEM VALUES ($1, $2, $3, $4)", id, title, file,
+            File.Execute("INSERT INTO ZWAMEDIAITEM (ZMESSAGE, ZTITLE, ZMEDIALOCALPATH, ZMETADATA) VALUES ($1, $2, $3, $4)", id, title, file,
                 metadata == null ? null : Convert.FromHexString(metadata));
     }
 
+    /// `receipt` is in hexadecimal.
+    public void Receipt(long message, string receipt)
+    {
+        File.Execute("INSERT INTO ZWAMESSAGEINFO VALUES ($1, $2)", 1_000 + message, Convert.FromHexString(receipt));
+        File.Execute("UPDATE ZWAMESSAGE SET ZMESSAGEINFO = $1 WHERE Z_PK = $2", 1_000 + message, message);
+    }
+
     public void Dispose() => File.Dispose();
+
+    /// Writes an invented CallHistory.sqlite.
+    public static void Calls(string path, params (string Jid, string? Stanza, double Date, long Outcome, double Seconds, bool IsVideo, bool IsIncoming, string? Group)[] calls)
+    {
+        using var file = new SqliteFile(path);
+        file.Execute("CREATE TABLE ZWACDCALLEVENT (Z1CALLEVENTS, ZCALLIDSTRING, ZDATE, ZOUTCOME, ZDURATION, ZGROUPJIDSTRING, ZGROUPCALLCREATORUSERJIDSTRING)");
+        file.Execute("CREATE TABLE ZWAAGGREGATECALLEVENT (Z_PK, ZVIDEO, ZINCOMING)");
+        file.Execute("CREATE TABLE ZWACDCALLEVENTPARTICIPANT (Z1PARTICIPANTS, ZJIDSTRING)");
+        foreach (var (c, n) in calls.Select((c, n) => (c, (long)n)))
+        {
+            file.Execute("INSERT INTO ZWACDCALLEVENT VALUES ($1, $2, $3, $4, $5, $6, $7)", n, c.Stanza, c.Date, c.Outcome, c.Seconds, c.Group, c.Jid);
+            file.Execute("INSERT INTO ZWAAGGREGATECALLEVENT VALUES ($1, $2, $3)", n, c.IsVideo ? 1L : 0L, c.IsIncoming ? 1L : 0L);
+            file.Execute("INSERT INTO ZWACDCALLEVENTPARTICIPANT VALUES ($1, $2)", n, c.Jid);
+        }
+    }
 
     public static void Contacts(string path, string id, string name, string? hiddenId = null, bool hasHiddenIds = true, bool wal = false)
     {
@@ -243,5 +270,18 @@ sealed class ChatDatabase : IDisposable
         file.Execute("INSERT INTO ZWAADDRESSBOOKCONTACT (ZWHATSAPPID, ZFULLNAME) VALUES ($1, $2)", id, name);
         if (hiddenId != null) file.Execute("UPDATE ZWAADDRESSBOOKCONTACT SET ZLID = $1", hiddenId);
         if (wal) file.Execute("PRAGMA journal_mode = WAL");
+    }
+}
+
+/// Protobuf in hexadecimal, for the columns WhatsApp packs.
+static class Packed
+{
+    static string Varint(int value) => value < 128 ? $"{value:x2}" : $"{value & 127 | 128:x2}" + Varint(value >> 7);
+    public static string Number(int field, int value) => Varint(field << 3) + Varint(value);
+    public static string Text(int field, string text) => Message(field, Convert.ToHexString(Encoding.UTF8.GetBytes(text)));
+    public static string Message(int field, params string[] parts)
+    {
+        var content = string.Concat(parts);
+        return Varint(field << 3 | 2) + Varint(content.Length / 2) + content;
     }
 }

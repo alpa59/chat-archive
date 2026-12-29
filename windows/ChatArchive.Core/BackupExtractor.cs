@@ -1,6 +1,6 @@
 namespace ChatArchive.Core;
 
-public sealed record ExtractedDatabases(WhatsAppVariant Variant, string Chats, string? Contacts, BackupFiles Files);
+public sealed record ExtractedDatabases(WhatsAppVariant Variant, string Chats, string? Contacts, string? Calls, BackupFiles Files);
 
 /// `WithoutChats` is installed on the phone, but its chats are not in the backup.
 public sealed record Extraction(List<ExtractedDatabases> Databases, List<WhatsAppVariant> WithoutChats);
@@ -45,12 +45,13 @@ public static class BackupExtractor
                 }
                 var folder = Path.Combine(workFolder, variant.ToString());
                 Directory.CreateDirectory(folder);
-                foreach (var name in new[] { "ChatStorage.sqlite", "ContactsV2.sqlite" })
+                foreach (var name in new[] { "ChatStorage.sqlite", "ContactsV2.sqlite", "CallHistory.sqlite" })
                 foreach (var suffix in new[] { "", "-wal", "-shm" })
                     if (files.Entries.ContainsKey(name + suffix))
                         copies.Add((files, name + suffix, Path.Combine(folder, name + suffix)));
                 databases.Add(new ExtractedDatabases(variant, Path.Combine(folder, "ChatStorage.sqlite"),
-                    files.Entries.ContainsKey("ContactsV2.sqlite") ? Path.Combine(folder, "ContactsV2.sqlite") : null, files));
+                    files.Entries.ContainsKey("ContactsV2.sqlite") ? Path.Combine(folder, "ContactsV2.sqlite") : null,
+                    files.Entries.ContainsKey("CallHistory.sqlite") ? Path.Combine(folder, "CallHistory.sqlite") : null, files));
             }
         }
         if (databases.Count == 0)

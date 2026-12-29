@@ -194,7 +194,15 @@ import Testing
         }
     }
 
+    private func asVersion3(_ database: SQLiteDatabase) throws {
+        for column in ["edited", "starred", "reactions"] {
+            try database.execute("ALTER TABLE messages DROP COLUMN \(column)")
+        }
+        try database.execute("PRAGMA user_version = 3")
+    }
+
     private func asVersion2(_ database: SQLiteDatabase) throws {
+        try asVersion3(database)
         try database.execute("DROP TABLE members")
         try database.execute("DROP INDEX messages_by_reply")
         try database.execute("ALTER TABLE messages DROP COLUMN reply_to")
@@ -216,6 +224,21 @@ import Testing
             let messages = try await upgraded.messages(chat: chat, around: nil, limit: 10)
             #expect(messages.map(\.original?.text) == [nil, "question"])
             #expect(messages.map(\.isForwarded) == [false, true])
+        }
+    }
+
+    @Test func marksAreAddedToAnArchiveOfVersion3() async throws {
+        try await Fixtures.withStore { store, folder in
+            var message = Fixtures.message("1", "a")
+            try await Fixtures.importMessages([message], into: store)
+            try asVersion3(SQLiteDatabase(url: folder.appending(path: "Archive.sqlite"), readOnly: false))
+            let upgraded = try ArchiveStore(folder: folder)
+            (message.isEdited, message.isStarred, message.reactions) = (true, true, "👍 You")
+            #expect(try await Fixtures.importMessages([message], into: upgraded) == ImportCounts(updated: 1))
+            #expect(try await Fixtures.importMessages([message], into: upgraded) == ImportCounts(unchanged: 1))
+            let chat = try #require(try await upgraded.chats(phone: nil).first).id
+            let read = try #require(try await upgraded.messages(chat: chat, around: nil, limit: 1).first)
+            #expect(read.isEdited && read.isStarred && read.reactions == "👍 You")
         }
     }
 
@@ -266,7 +289,7 @@ import Testing
     @Test func newerArchiveIsRefused() async throws {
         try await Fixtures.withStore { _, folder in
             try SQLiteDatabase(url: folder.appending(path: "Archive.sqlite"), readOnly: false)
-                .execute("PRAGMA user_version = 4")
+                .execute("PRAGMA user_version = 5")
             #expect(throws: ArchiveError.newerVersion) { try ArchiveStore(folder: folder) }
         }
     }

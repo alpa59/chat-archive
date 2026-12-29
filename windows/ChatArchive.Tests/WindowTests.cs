@@ -32,6 +32,8 @@ public class WindowTests
         d.Message(702, 1, type: 14, date: 763_632_000);
         d.Message(703, 1, "Can we get 2 tickets to the lighthouse in April", date: 763_638_000, metadata: "2A03494431" + "880101"); // Answers ID1.
         d.Message(704, 1, "[not a link](https://example.com) **plain**", date: 763_638_100, fromMe: true);
+        d.File.Execute("UPDATE ZWAMESSAGE SET ZSTARRED = 1 WHERE Z_PK = 703");
+        d.Receipt(703, Packed.Message(7, Packed.Message(1, Packed.Text(2, Pedro), Packed.Text(3, "❤️")), Packed.Message(2, Packed.Text(2, "👍"))));
         d.Chat(2, "120363000000000001@g.us", "Book club", true);
         d.Member(1, "4512345678@s.whatsapp.net", 2);
         d.Member(2, "99@lid", 2);
@@ -142,7 +144,8 @@ public class WindowTests
             // From an answer to its original and back.
             async Task Follow(string start) => (await Find<Button>(window, b => AutomationProperties.GetName(b)?.StartsWith(start) == true))
                 .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-            await Words(window, "Forwarded");
+            await Words(window, "Forwarded · Starred");
+            await Words(window, "❤️ Pedro Almeida, 👍 You");
             await Follow("Show the message this answers. Pedro Almeida: Good morning");
             await Words(window, "Answered by Pedro Almeida");
             await Snapshot(window, "6b-original");

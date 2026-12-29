@@ -5,6 +5,7 @@ public struct ExtractedDatabases: Sendable {
     public let variant: WhatsAppVariant
     public let chats: URL
     public let contacts: URL?
+    var calls: URL?
     /// Everything of this app in the backup itself, photos included.
     var files = BackupFiles(entries: [:], keys: nil)
 }
@@ -54,7 +55,7 @@ public enum BackupExtractor {
                 }
                 let folder = workFolder.appending(path: variant.rawValue, directoryHint: .isDirectory)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                for name in ["ChatStorage.sqlite", "ContactsV2.sqlite"] {
+                for name in ["ChatStorage.sqlite", "ContactsV2.sqlite", "CallHistory.sqlite"] {
                     for suffix in ["", "-wal", "-shm"] {
                         guard files.entries[name + suffix] != nil else { continue }
                         copies.append((files, name + suffix, folder.appending(path: name + suffix)))
@@ -65,6 +66,9 @@ public enum BackupExtractor {
                     chats: folder.appending(path: "ChatStorage.sqlite"),
                     contacts: files.entries["ContactsV2.sqlite"].map { _ in
                         folder.appending(path: "ContactsV2.sqlite")
+                    },
+                    calls: files.entries["CallHistory.sqlite"].map { _ in
+                        folder.appending(path: "CallHistory.sqlite")
                     },
                     files: files
                 ))

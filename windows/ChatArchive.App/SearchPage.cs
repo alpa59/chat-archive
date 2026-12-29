@@ -261,7 +261,8 @@ sealed class SearchPage : UserControl
     {
         var words = new StackPanel { Spacing = 4 };
         var isPlain = IsPlain(message);
-        if (message.IsForwarded) words.Children.Add(Ui.Text("Forwarded", "Secondary", 12));
+        var marks = new[] { (message.IsForwarded, "Forwarded"), (message.IsEdited, "Edited"), (message.IsStarred, "Starred") }.Where(m => m.Item1).Select(m => m.Item2).ToList();
+        if (marks.Count > 0) words.Children.Add(Ui.Text(string.Join(" · ", marks), "Secondary", 12));
         if (message.ReplyTo != null)
             words.Children.Add(new Border
             {
@@ -276,6 +277,7 @@ sealed class SearchPage : UserControl
             words.Children.Add(new SelectableTextBlock { Text = message.Text, FontSize = 14, TextWrapping = TextWrapping.Wrap }
                 .With(TextBlock.ForegroundProperty, "Text"));
         if (message.Media is { } media) words.Children.Add(MediaView(message, media, loads));
+        if (message.Reactions is { } reactions) words.Children.Add(Ui.Text(reactions, "Secondary", 12).Named("Reactions: " + reactions));
         foreach (var answer in links.Answers)
             words.Children.Add(Linked($"Answered by {Sender(answer)}, {Ui.Full(AppleTime.Date(answer.SentAt))}", answer, "Show the answer"));
 
@@ -289,7 +291,8 @@ sealed class SearchPage : UserControl
         return isHit ? row.With(Border.BackgroundProperty, "Raised") : row;
     }
 
-    static bool IsPlain(ArchivedMessage message) => message.Kind is MessageKind.Text or MessageKind.Link or MessageKind.Unsupported;
+    /// The text is enough without the kind before it.
+    static bool IsPlain(ArchivedMessage message) => message.Kind is MessageKind.Text or MessageKind.Link or MessageKind.Call;
 
     static string Sender(ArchivedMessage message) => message.IsFromMe ? "You" : message.SenderName ?? "Unknown member";
 
