@@ -1,12 +1,55 @@
 # Chat Archive
 
-Search the WhatsApp chats from your iPhone on your computer. You back up the iPhone to the PC with Apple's own program, and Chat Archive reads the chats out of that backup.
+**Find anything ever written in your WhatsApp chats, on your own computer.** For iPhone, with WhatsApp and WhatsApp Business.
+
+### [Download for Windows](../../releases/latest) · [Guide](#guide-for-windows) · [Mac version](#mac-version)
 
 > **Runs fully offline.** Chat Archive needs no internet connection and no account, and it sends nothing anywhere. Your chats stay on your computer. You only need the internet to download the app and, on Windows, to get Apple Devices from the Microsoft Store.
 
 ![Searching chats. All names and messages in these pictures are invented](docs/images/windows-4-search.png)
 
-- [Guide for Windows](#guide-for-windows)
+## About
+
+Searching years of chats on a phone is slow, and the history is easily lost with the phone. Chat Archive puts the chats you choose on your computer, where you can search all of them at once and read them without the phone.
+
+- **Search everything at once**, across chats and phones. Capitals and accents do not matter.
+- **Choose what comes along.** Only the chats you tick are imported.
+- **See photos** in the conversation, and get voice messages, videos and documents.
+- **Import again whenever you like.** Only new and changed messages are added, and messages later deleted from the phone stay.
+- **Works with encrypted iPhone backups.** The password is used once and not saved.
+- **Delete it all** with one button.
+
+It only reads. It cannot send messages, and it changes nothing on the iPhone or in the backup.
+
+### How it works
+
+```mermaid
+flowchart LR
+    A[iPhone] -->|cable| B[iPhone backup<br>made by Apple's program]
+    B -->|only read| C[Chat Archive]
+    C --> D[Search on<br>your computer]
+```
+
+### Windows and Mac
+
+| | Windows | Mac |
+|---|---|---|
+| Needs | Windows 11 | macOS 15, Apple silicon |
+| Get it | [Download](../../releases/latest) one file, nothing to install | [Build it yourself](#mac-version) |
+| Backup made with | Apple Devices | Finder |
+| Internet | Not used by the app | Not used, and blocked by macOS |
+| Opens with | No lock of its own | Touch ID or the Mac's password |
+| Voice, video, documents | Save a copy | Open from the chat |
+
+### Good to know first
+
+- **Version 1.0.0 is new.** The Windows program has been tested automatically with invented chats, but not yet with a real iPhone on a real PC. If something fails, please [report it](../../issues/new).
+- It does not work with Android, and it does not include calls or reactions.
+- WhatsApp can change how it stores chats. The app then says so and imports nothing, until it is updated.
+
+## Contents
+
+- [Guide for Windows](#guide-for-windows): [download](#1-download-and-open-the-app), [prepare](#2-prepare-whatsapp-on-the-iphone), [back up](#3-back-up-the-iphone-to-the-pc), [import](#4-import-the-chats), [put back](#5-put-the-settings-back), [search](#6-search)
 - [If something goes wrong](#if-something-goes-wrong)
 - [Privacy](#privacy)
 - [For IT](#for-it)
