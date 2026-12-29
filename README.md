@@ -25,7 +25,7 @@ The first backup can take an hour or more. The rest takes a few minutes.
 
 ### 1. Download and open the app
 
-1. Open the [latest release](../../releases/latest) and download `Chat Archive.exe`. Save it anywhere, for example on the desktop. There is nothing to install.
+1. Open the [latest release](../../releases/latest) and download `Chat.Archive.exe`. Save it anywhere, for example on the desktop. There is nothing to install.
 2. Double-click it.
 3. Windows says **Windows protected your PC** (*Windows beskyttede din pc*), because the file is not signed. Click **More info** (*Flere oplysninger*), then **Run anyway** (*Kør alligevel*).
 
@@ -96,7 +96,7 @@ The app does not update by itself. Repeat steps 2 to 5 and start with **Phones >
 
 ### Deleting
 
-- **Your chats in the app:** click **Phones**, then **Delete history**. Do this before you delete the app: deleting `Chat Archive.exe` does not delete the chats.
+- **Your chats in the app:** click **Phones**, then **Delete history**. Do this before you delete the app: deleting `Chat.Archive.exe` does not delete the chats.
 
   ![Deleting a phone's history](docs/images/windows-6-delete.png)
 
@@ -131,7 +131,7 @@ The error report holds only error codes, counts and version numbers. It has no m
 
 | | |
 |---|---|
-| File | `Chat Archive.exe`, one file, 64-bit, not signed |
+| File | `Chat.Archive.exe`, one file, 64-bit, not signed |
 | Rights | Runs as the user. No installation, no administrator, no service, no autostart |
 | Reads | `%USERPROFILE%\Apple\MobileSync\Backup` and `%APPDATA%\Apple Computer\MobileSync\Backup` |
 | Writes | `%LOCALAPPDATA%\Chat Archive`, .NET's own unpacked files in `%TEMP%\.net`, and copies the user saves |
@@ -141,7 +141,7 @@ The error report holds only error codes, counts and version numbers. It has no m
 To check a downloaded file in PowerShell:
 
 ```
-Get-FileHash "Chat Archive.exe" -Algorithm SHA256
+Get-FileHash "Chat.Archive.exe" -Algorithm SHA256
 ```
 
 ## Mac version
