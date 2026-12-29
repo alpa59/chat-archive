@@ -2,11 +2,16 @@
 
 **Find anything ever written in your WhatsApp chats, on your own computer.** For iPhone, with WhatsApp and WhatsApp Business.
 
-### [Download for Windows](../../releases/latest) · [Guide](#guide-for-windows) · [Mac version](#mac-version)
+### [Guide for Mac](#guide-for-mac) · [Guide for Windows](#guide-for-windows) · [Download for Windows](../../releases/latest)
 
 > **Runs fully offline.** Chat Archive needs no internet connection and no account, and it sends nothing anywhere. Your chats stay on your computer. You only need the internet to download the app and, on Windows, to get Apple Devices from the Microsoft Store.
 
-![Searching chats. All names and messages in these pictures are invented](docs/images/windows-4-search.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mac-search-dark.png">
+  <img alt="Searching chats on a Mac, with the hits marked and a photo in the conversation" src="docs/images/mac-search-light.png">
+</picture>
+
+*The Mac app. All names, messages and photos in these pictures are invented.*
 
 ## About
 
@@ -30,16 +35,17 @@ flowchart LR
     C --> D[Search on<br>your computer]
 ```
 
-### Windows and Mac
+### Mac and Windows
 
-| | Windows | Mac |
+| | Mac | Windows |
 |---|---|---|
-| Needs | Windows 11 | macOS 15, Apple silicon |
-| Get it | [Download](../../releases/latest) one file, nothing to install | [Build it yourself](#mac-version) |
-| Backup made with | Apple Devices | Finder |
-| Internet | Not used by the app | Not used, and blocked by macOS |
-| Opens with | No lock of its own | Touch ID or the Mac's password |
-| Voice, video, documents | Save a copy | Open from the chat |
+| Needs | macOS 15, Apple silicon | Windows 11 |
+| Get it | [Build it yourself](#1-build-the-app) | [Download](../../releases/latest) one file, nothing to install |
+| Backup made with | Finder | Apple Devices |
+| Internet | Not used, and blocked by macOS | Not used by the app |
+| Opens with | Touch ID or the Mac's password | No lock of its own |
+| Search words marked in the text | Yes | No |
+| Voice, video, documents | Open from the chat | Save a copy |
 
 ### Good to know first
 
@@ -49,12 +55,86 @@ flowchart LR
 
 ## Contents
 
-- [Guide for Windows](#guide-for-windows): [download](#1-download-and-open-the-app), [prepare](#2-prepare-whatsapp-on-the-iphone), [back up](#3-back-up-the-iphone-to-the-pc), [import](#4-import-the-chats), [put back](#5-put-the-settings-back), [search](#6-search)
+- [Guide for Mac](#guide-for-mac): [build](#1-build-the-app), [prepare](#2-connect-and-prepare), [back up](#3-back-up-in-finder), [import](#4-choose-chats), [search](#6-search-on-the-mac)
+- [Guide for Windows](#guide-for-windows): [download](#1-download-and-open-the-app), [prepare](#2-prepare-whatsapp-on-the-iphone), [back up](#3-back-up-the-iphone-to-the-pc), [import](#4-import-the-chats), [search](#6-search)
 - [If something goes wrong](#if-something-goes-wrong)
 - [Privacy](#privacy)
 - [For IT](#for-it)
-- [Mac version](#mac-version)
 - [For developers](#for-developers)
+
+## Guide for Mac
+
+You need:
+
+- a Mac with Apple silicon, macOS 15 or later and Xcode from the App Store
+- your iPhone, its cable and its passcode
+- free space on the Mac for a full iPhone backup, which can be many gigabytes
+
+The first backup can take an hour or more. The rest takes a few minutes.
+
+### 1. Build the app
+
+There is no download for the Mac. You build the app once:
+
+1. On this page, click **Code**, then **Download ZIP**, and open the ZIP file.
+2. Open Terminal, type `cd ` with a space after it, drag the unzipped folder into the window and press Return.
+3. Paste this and press Return:
+
+```
+scripts/build-app.sh
+open "dist/Chat Archive.app"
+```
+
+You can then move `Chat Archive.app` from the folder `dist` to Applications. To look around first with invented chats, run this:
+
+```
+"dist/Chat Archive.app/Contents/MacOS/ChatArchive" --demo search
+```
+
+### 2. Connect and prepare
+
+1. Open Chat Archive. Connect the iPhone with the cable, unlock it and tap **Trust** if it asks.
+2. On the iPhone, note how the backup settings in WhatsApp are now. Then change them in the order the app shows, and click **Done**.
+
+![Preparing WhatsApp](docs/images/mac-1-prepare.png)
+
+### 3. Back up in Finder
+
+1. Select the iPhone in Finder.
+2. Choose **Back up all of the data on your iPhone to this Mac**.
+3. **Encrypt local backup** can be on or off. On is safer, because the backup holds nearly everything on the phone. Write the password down: Apple cannot recover it.
+4. Click **Back Up Now**.
+5. The first time, click **Choose backup folder** in Chat Archive and confirm the folder it opens. The app goes on by itself when the backup is done.
+
+![Backing up](docs/images/mac-2-backup.png)
+
+### 4. Choose chats
+
+If the backup is encrypted, type the password from **Encrypt local backup**. It is not saved. Then tick the chats you want and click **Import**.
+
+![Choosing chats](docs/images/mac-3-chats.png)
+
+### 5. Put the settings back
+
+The app shows what was imported and what to put back.
+
+![The result and the settings to put back](docs/images/mac-4-result.png)
+
+### 6. Search on the Mac
+
+- Type one or more words. You get the chats that have a message with all of them, and the words are marked in the text.
+- **Previous** and **Next** go through the hits, or use ⌘G and ⇧⌘G.
+- Narrow the search by chat and date, and by phone when there is more than one.
+- Click a photo to see it large. Voice messages, videos and documents open from the chat.
+- For newer messages, choose **Phones > Import again**.
+
+### Where the chats are, and how to delete them
+
+Imported chats are in `~/Library/Containers/local.chat-archive/`. They are not in Time Machine. Photos and other files are shown from the iPhone backup and are not copied.
+
+- One phone: **Phones > Delete history** in the app.
+- Everything: quit the app and delete that folder in Finder.
+- The iPhone backup: in Finder, select the iPhone and click **Manage Backups**. The messages stay in the app, but photos and other files can no longer be shown.
 
 ## Guide for Windows
 
@@ -124,6 +204,8 @@ The app shows what was imported and what to put back.
 - Without a search word you can read whole chats.
 - Click a small photo to see it large. Voice messages, videos and documents have **Save a copy**.
 
+![Searching on Windows](docs/images/windows-4-search.png)
+
 ![A photo shown large](docs/images/windows-5-photo.png)
 
 | Key | Does |
@@ -147,6 +229,8 @@ The app does not update by itself. Repeat steps 2 to 5 and start with **Phones >
 
 ## If something goes wrong
 
+The names are from Windows. On the Mac, Finder takes the place of Apple Devices.
+
 | What you see | What to do |
 |---|---|
 | No **Run anyway** button | The PC is managed by your company. Send IT the section [For IT](#for-it) |
@@ -164,13 +248,15 @@ The error report holds only error codes, counts and version numbers. It has no m
 
 ## Privacy
 
-- Everything stays on the PC. The app has no code that uses the internet. On Windows, the system does not enforce this. On the Mac it does.
+- Everything stays on your computer. The app has no code that uses the internet. On the Mac, macOS also blocks it. Windows does not enforce this.
 - The iPhone backup is only read, never changed.
-- The chats are stored in `%LOCALAPPDATA%\Chat Archive` and are **not encrypted by the app**. The app has no password, so anyone who can use your Windows account can read them. Lock the PC when you leave it.
-- A backup that is not encrypted can be read by anyone who gets hold of the PC's files. Delete it when you no longer need the photos.
+- The app does not encrypt the imported chats itself. On the Mac it asks for Touch ID or your password when it opens. **On Windows it has no lock:** the chats are in `%LOCALAPPDATA%\Chat Archive`, and anyone who can use your Windows account can read them.
+- A backup that is not encrypted can be read by anyone who gets hold of the computer's files. Delete it when you no longer need the photos.
 - Import only phones you are allowed to. The chats also hold other people's messages.
 
 ## For IT
+
+About the Windows program.
 
 | | |
 |---|---|
@@ -186,49 +272,6 @@ To check a downloaded file in PowerShell:
 ```
 Get-FileHash "Chat.Archive.exe" -Algorithm SHA256
 ```
-
-## Mac version
-
-The Mac app does the same. macOS itself blocks it from using the network, and it opens with Touch ID or your Mac's password. There is no download: you build it yourself.
-
-### Build
-
-You need macOS 15 or later on Apple silicon, and Xcode. In Terminal, in the project's folder:
-
-```
-scripts/build-app.sh
-open "dist/Chat Archive.app"
-```
-
-### Use
-
-1. **Connect** the iPhone with a cable, unlock it and tap **Trust** if it asks.
-2. **Prepare** WhatsApp as in [step 2 of the Windows guide](#2-prepare-whatsapp-on-the-iphone).
-3. **Back up** in Finder: select the iPhone, choose **Back up all of the data on your iPhone to this Mac** and click **Back Up Now**. The first time, the app asks you to choose the backup folder, so it can read it. Click the button and confirm the folder it opens.
-
-![Backing up on the Mac](docs/images/mac-1-backup.png)
-
-4. **Choose chats**. If the backup is encrypted, type the password from **Encrypt local backup**. It is not saved.
-
-![Choosing chats on the Mac](docs/images/mac-2-chats.png)
-
-5. **Put settings back** as the app shows, then search. Click a photo to see it large. Voice messages, videos and documents open from the chat.
-
-![Searching on the Mac](docs/images/mac-3-search.png)
-
-To try the app with invented chats:
-
-```
-"dist/Chat Archive.app/Contents/MacOS/ChatArchive" --demo search
-```
-
-### Where the data is, and how to delete it
-
-Imported chats are in `~/Library/Containers/local.chat-archive/`. They are not in Time Machine. Photos and other files are shown from the iPhone backup and are not copied.
-
-- One phone: **Phones > Delete history** in the app.
-- Everything: quit the app and delete that folder in Finder.
-- The iPhone backup: in Finder, select the iPhone and click **Manage Backups**.
 
 ## For developers
 
