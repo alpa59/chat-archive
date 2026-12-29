@@ -16,7 +16,7 @@ The owner's chats sit on a phone, where one search covers little and nothing can
 
 ## Not in the first version
 
-Call history, reactions, showing which message a reply quotes, sending messages, Android, Windows (see [its own design](2026-12-29-chat-archive-windows-design.md)) and a Danish interface.
+Call history, reactions, sending messages, Android, Windows (see [its own design](2026-12-29-chat-archive-windows-design.md)) and a Danish interface.
 
 ## What would make it a failure even if it works
 
@@ -54,7 +54,7 @@ FileVault protects the file when the Mac is off. Another program running as the 
 | 1. Connect | An iPhone is on USB | Connects the cable, taps Trust |
 | 2. Prepare | Nothing, WhatsApp's settings cannot be read. The app says so | In WhatsApp > Settings > Chats > Chat backup: sets Auto Backup to Off **first**, then turns off End-to-end encrypted backup |
 | 3. Back up | A finished backup newer than the start of this step, and whether it is encrypted | In Finder: selects the iPhone, "Back up all of the data on your iPhone to this Mac", Back Up Now. "Encrypt local backup" can be on or off |
-| 4. Choose chats | The WhatsApp database is there and its layout is known | Ticks chats, or Select all |
+| 4. Choose chats | The WhatsApp database is there and its layout is known | Ticks chats, or Select all. With both WhatsApp and WhatsApp Business on the phone, each also has its own Select all and Select none |
 | 5. Put settings back | Nothing | Turns End-to-end encrypted backup on, then Auto Backup. Sets the phone's backup back to iCloud if it was. Deletes the Mac backup in Finder > Manage Backups if it is not needed |
 
 The order in step 2 matters: with Auto Backup on and encryption off, WhatsApp could upload a backup to iCloud without its own protection.
@@ -87,6 +87,10 @@ The app sees by itself whether a backup is encrypted, and asks for the backup pa
 - Photos, videos, voice messages, documents, GIFs and stickers are shown from the iPhone backup and not copied to the archive (decided by the owner on 2026-12-29). The archive keeps where a file is and, when the backup is encrypted, the key of that one file. When the backup is deleted, they can no longer be shown.
 - A photo is small in the conversation and opens full size on a click. One temporary copy exists while a file is open.
 - The result says how many files were not in the backup.
+- A reply shows the start of the message it answers in one line above it, and a message shows who answered it and when below it. A click goes to the other end. Only the link is stored, so the line follows an edited or deleted original. When the original is not in the same chat in the archive: "Answers a message that is not here". These lines are not search hits. (Approved by the owner on 2026-12-29.)
+- A forwarded message says "Forwarded". Who wrote it first is not shown.
+- A group has a list of its members with name and phone number (asked for by the owner on 2026-12-29). It is the phone's list at the latest import, and can include people who have left. A hidden ID gets its number from the phone's contacts, or says "Number hidden".
+- The result says how many replies, forwarded messages and group members were found, because their columns are not confirmed on a real phone. When the columns are missing, the chats are imported without them.
 - A document that could load something from the internet, such as a web page, is not opened.
 - Names come from, in order: the phone's contacts, the chat's name, the person's own WhatsApp name, the number with +. A group member with only a hidden ID is "Unknown member".
 - Times are shown in the Mac's time zone.
@@ -124,11 +128,13 @@ An encrypted backup, checked against [iphone_backup_decrypt](https://github.com/
 |---|---|
 | `ZWACHATSESSION` | `Z_PK`, `ZCONTACTJID`, `ZPARTNERNAME`, `ZGROUPINFO` (not null = group) |
 | `ZWAMESSAGE` | `Z_PK`, `ZCHATSESSION`, `ZGROUPMEMBER`, `ZISFROMME`, `ZMESSAGEDATE`, `ZTEXT`, `ZMESSAGETYPE`, `ZSTANZAID` |
-| `ZWAGROUPMEMBER` | `Z_PK`, `ZMEMBERJID` |
-| `ZWAMEDIAITEM` | `ZMESSAGE`, `ZTITLE` (caption), `ZMEDIALOCALPATH` (in the backup under `Message/`) |
+| `ZWAGROUPMEMBER` | `Z_PK`, `ZMEMBERJID`, `ZCHATSESSION` (optional, from general knowledge) |
+| `ZWAMEDIAITEM` | `ZMESSAGE`, `ZTITLE` (caption), `ZMEDIALOCALPATH` (in the backup under `Message/`), `ZMETADATA` (optional, see below) |
 | `ZWAPROFILEPUSHNAME` | `ZJID`, `ZPUSHNAME` |
 
 `ContactsV2.sqlite` (optional): `ZWAADDRESSBOOKCONTACT` with `ZWHATSAPPID`, `ZFULLNAME` and, in newer versions, `ZLID`. `ZWHATSAPPID` may lack the `@s.whatsapp.net` ending.
+
+`ZMETADATA` is protobuf, read 2026-12-29 from the exporter and [iLEAPP](https://github.com/abrignoni/iLEAPP). Field 5 is the `ZSTANZAID` of the message answered (both agree). Field 17 is how many times it was forwarded (iLEAPP only, seen on 2 messages).
 
 `ZMESSAGEDATE` is seconds since 2001-01-01 UTC.
 

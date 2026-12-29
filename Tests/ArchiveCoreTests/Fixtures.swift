@@ -29,11 +29,11 @@ enum Fixtures {
     /// `date` is in seconds since 2001.
     static func message(
         _ key: String, _ text: String?, chat: String = "a", date: Double = 0, fromMe: Bool = false,
-        kind: MessageKind = .text
+        kind: MessageKind = .text, replyTo: String? = nil, isForwarded: Bool = false
     ) -> SourceMessage {
         SourceMessage(
             key: key, chatJID: chat, sentAt: Date(timeIntervalSinceReferenceDate: date), isFromMe: fromMe,
-            senderName: fromMe ? nil : "Pedro", kind: kind, text: text)
+            senderName: fromMe ? nil : "Pedro", kind: kind, text: text, replyTo: replyTo, isForwarded: isForwarded)
     }
 
     /// Imports the messages, with one chat per chat JID they use, named "Chat <JID>".

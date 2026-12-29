@@ -149,4 +149,58 @@ public class ReaderTests
         Assert.Equal(3, Keys().Distinct().Count());
         Assert.Equal(Keys(), Keys());
     }
+
+    [Fact] public void RepliesAndForwardsAreRead()
+    {
+        var result = Read(d =>
+        {
+            d.Chat(1, Pedro);
+            d.Message(1, 1, "question");
+            // Field 1 as a number, field 2 with 2 bytes, field 5 "ID1", field 17 with 2.
+            d.Message(2, 1, "answer", metadata: "0801" + "1202FFFF" + "2A03494431" + "880102");
+            d.Message(3, 1, "sent on", metadata: "880101");
+            d.Message(4, 1, type: 14, metadata: "2A03494431");
+        });
+        Assert.Equal([null, "ID1", null, null], result.Messages.Select(m => m.ReplyTo));
+        Assert.Equal([false, true, true, false], result.Messages.Select(m => m.IsForwarded));
+        Assert.Equal((1, 2), (result.Summary.Replies, result.Summary.Forwarded));
+    }
+
+    [Theory]
+    [InlineData("")] [InlineData("2A")] [InlineData("2A05494431")] [InlineData("2AFFFFFFFFFFFFFFFFFF01")] [InlineData("2A02FFFE")]
+    [InlineData("2A00")] [InlineData("FFFFFFFFFFFFFFFFFFFFFF")] [InlineData("09")] [InlineData("0D01")] [InlineData("07")]
+    public void DamagedMetadataIsNoReply(string hex) =>
+        Assert.Equal((null, false), WhatsAppReader.Link(Convert.FromHexString(hex)));
+
+    [Fact] public void GroupMembersHaveNamesAndNumbers()
+    {
+        var result = Read(d =>
+        {
+            d.Chat(1, Group, "Book club", true);
+            d.Chat(2, Pedro);
+            d.Member(1, "77@lid", 1);
+            d.Member(2, Pedro, 1);
+            d.Member(3, "351911111111@s.whatsapp.net", 1);
+            d.Member(4, "99@lid", 1);
+            d.Message(1, 1, "a", date: 2);
+            d.Message(2, 2, "b", date: 1);
+        }, path => ChatDatabase.Contacts(path, Pedro, "Pedro Almeida", "77"));
+        Assert.Equal([new Member(Pedro, "Pedro Almeida"), new Member("351911111111@s.whatsapp.net", "+351911111111"),
+            new Member("99@lid", "Unknown member")], result.Chats[0].Members);
+        Assert.Empty(result.Chats[1].Members);
+    }
+
+    [Theory]
+    [InlineData("ZWAMEDIAITEM.ZMETADATA")]
+    [InlineData("ZWAGROUPMEMBER.ZCHATSESSION")]
+    public void ChatsAreReadWithoutReplyAndMemberColumns(string leavingOut)
+    {
+        var result = Read(d =>
+        {
+            d.Chat(1, Group, isGroup: true);
+            d.Message(1, 1, "a");
+        }, leavingOut: leavingOut);
+        Assert.Equal("a", Assert.Single(result.Messages).Text);
+        Assert.Empty(result.Chats[0].Members);
+    }
 }

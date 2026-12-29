@@ -42,7 +42,18 @@ public static class AppleTime
         seconds is > -6e10 and < 2.5e11 ? Start.AddSeconds(seconds) : DateTimeOffset.UnixEpoch;
 }
 
-public sealed record SourceChat(string Jid, string Name, bool IsGroup, int MessageCount, double? LastMessageAt);
+public sealed record SourceChat(string Jid, string Name, bool IsGroup, int MessageCount, double? LastMessageAt)
+{
+    /// Empty when it is not a group.
+    public IReadOnlyList<Member> Members { get; init; } = [];
+}
+
+/// `Jid` is the one with the phone number, when the contacts tell which number belongs to a hidden ID.
+public sealed record Member(string Jid, string Name)
+{
+    /// Null for hidden IDs.
+    public string? PhoneNumber => WhatsAppReader.PhoneNumber(Jid);
+}
 
 public enum MessageKind
 {
@@ -50,13 +61,14 @@ public enum MessageKind
 }
 
 /// `Key` is the same for the same message in every backup. `MediaPath` is the file's path on the phone.
+/// `ReplyTo` is WhatsApp's ID of the message this one answers.
 public sealed record SourceMessage(string Key, string ChatJid, double SentAt, bool IsFromMe, string? SenderName,
-    MessageKind Kind, string? Text, string? MediaPath);
+    MessageKind Kind, string? Text, string? MediaPath, string? ReplyTo = null, bool IsForwarded = false);
 
 /// `Read` is always the sum of `Delivered` and the three reasons for leaving a row out.
 public sealed class ReadSummary
 {
-    public int Read, Delivered, PollVotes, StatusUpdates, WithoutChat;
+    public int Read, Delivered, PollVotes, StatusUpdates, WithoutChat, Replies, Forwarded;
     /// WhatsApp's type number and how many messages had it. These are delivered as Unsupported.
     public Dictionary<long, int> UnknownTypes { get; } = [];
 
@@ -67,6 +79,8 @@ public sealed class ReadSummary
         PollVotes += other.PollVotes;
         StatusUpdates += other.StatusUpdates;
         WithoutChat += other.WithoutChat;
+        Replies += other.Replies;
+        Forwarded += other.Forwarded;
         foreach (var (type, count) in other.UnknownTypes) UnknownTypes[type] = UnknownTypes.GetValueOrDefault(type) + count;
     }
 }
@@ -84,7 +98,10 @@ public sealed record ArchivedChat(long Id, long PhoneId, string Jid, string Name
 }
 
 public sealed record ArchivedMessage(long Id, long ChatId, double SentAt, bool IsFromMe, string? SenderName,
-    MessageKind Kind, string? Text, MediaFile? Media);
+    MessageKind Kind, string? Text, MediaFile? Media, string? ReplyTo = null, bool IsForwarded = false);
+
+/// A message with both ends of its replies. `Original` is null when it is not in the archive, `Answers` are oldest first.
+public sealed record MessageLinks(ArchivedMessage? Original, IReadOnlyList<ArchivedMessage> Answers);
 
 /// `FilesMissing` counts messages whose photo or other file is not in the backup.
-public readonly record struct ImportCounts(int Added, int Updated, int Unchanged, int FilesMissing);
+public readonly record struct ImportCounts(int Added, int Updated, int Unchanged, int FilesMissing, int Members = 0);

@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Media;
@@ -29,10 +30,11 @@ public class WindowTests
         d.Message(700, 1, type: 1, date: 763_630_000, title: "View of the lighthouse", file: "Media/photo.png");
         d.Message(701, 1, type: 3, date: 763_631_000, file: "Media/voice.opus");
         d.Message(702, 1, type: 14, date: 763_632_000);
-        d.Message(703, 1, "Can we get 2 tickets to the lighthouse in April", date: 763_638_000);
+        d.Message(703, 1, "Can we get 2 tickets to the lighthouse in April", date: 763_638_000, metadata: "2A03494431" + "880101"); // Answers ID1.
         d.Message(704, 1, "[not a link](https://example.com) **plain**", date: 763_638_100, fromMe: true);
         d.Chat(2, "120363000000000001@g.us", "Book club", true);
-        d.Member(1, "4512345678@s.whatsapp.net");
+        d.Member(1, "4512345678@s.whatsapp.net", 2);
+        d.Member(2, "99@lid", 2);
         d.Message(801, 2, "Rødkål efter lighthouse-turen 🚲", date: 763_600_000, member: 1);
         d.Chat(3, "971500000001@s.whatsapp.net", "أحمد منصور");
         d.Message(901, 3, "صباح الخير، هل لديك 2 تذكرة إلى lighthouse لشهر أبريل؟", date: 763_500_000);
@@ -137,6 +139,16 @@ public class WindowTests
             await Find<Image>(window, i => i.Source != null);
             await Snapshot(window, "6-search");
 
+            // From an answer to its original and back.
+            async Task Follow(string start) => (await Find<Button>(window, b => AutomationProperties.GetName(b)?.StartsWith(start) == true))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Words(window, "Forwarded");
+            await Follow("Show the message this answers. Pedro Almeida: Good morning");
+            await Words(window, "Answered by Pedro Almeida");
+            await Snapshot(window, "6b-original");
+            await Follow("Show the answer");
+            await Words(window, "Pedro Almeida: Good morning");
+
             await Click(window, "Older");
             await Words(window, "Hit 2 of 152");
             await Click(window, "Show earlier messages");
@@ -147,6 +159,17 @@ public class WindowTests
             await Find<Image>(window, i => i.Source?.Size.Width == 1200);
             await Snapshot(window, "7-photo");
             await Click(window, "Close");
+
+            list.SelectedItem = list.Items.Cast<object>().Single(i => i.ToString()!.Contains("Book club"));
+            await Click(window, "Members");
+            await Words(window, "2 members");
+            await Words(window, "Number hidden");
+            await Snapshot(window, "7b-members");
+            await Click(window, "Done");
+            list.SelectedIndex = 0;
+            await Words(window, "Hit 1 of 152");
+            await Click(window, "Older");
+            await Words(window, "Hit 2 of 152");
 
             // The backup is deleted: the chats stay, the photo says so.
             Directory.Delete(root.At("Backup"), true);
@@ -163,6 +186,36 @@ public class WindowTests
             Assert.Empty(store.Phones());
             window.Close();
             return true; // Without a result Dispatch does not wait for the end.
+        }, CancellationToken.None));
+    }
+
+    [Fact] public async Task ChoosesAllOrNoneOfOneApp()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(WindowTests));
+        Assert.True(await session.Dispatch(async () =>
+        {
+            using var root = new TempFolder();
+            using var store = new ArchiveStore(root.At("Archive"));
+            Fixtures.WhatsAppBackup(root.At("Backup"), Sample, business: d =>
+            {
+                d.Chat(1, Pedro, "Pedro Almeida");
+                d.Message(1, 1, "The invoice is paid");
+            });
+            var window = new MainWindow(store, new ImportService(store, root.At("Work")), [root.At("Backup")]);
+            window.Show();
+            async Task Press(string name) => (await Find<Button>(window, b => AutomationProperties.GetName(b) == name))
+                .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+            await Click(window, "Open backup");
+            await Press("Select all, WhatsApp Business");
+            await Find<Button>(window, b => b.Content as string == "Import 1 chat");
+            await Snapshot(window, "9-two-apps");
+            await Press("Select all, WhatsApp");
+            await Find<Button>(window, b => b.Content as string == "Import 5 chats");
+            await Press("Select none, WhatsApp Business");
+            await Find<Button>(window, b => b.Content as string == "Import 4 chats");
+            window.Close();
+            return true;
         }, CancellationToken.None));
     }
 }

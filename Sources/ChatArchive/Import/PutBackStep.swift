@@ -38,6 +38,9 @@ struct ResultView: View {
             if result.counts.filesMissing > 0 {
                 line("Photos and other files not in the backup: \(result.counts.filesMissing.formatted())")
             }
+            line("Replies found: \(result.summary.replies.formatted()), "
+                + "forwarded messages: \(result.summary.forwarded.formatted()), "
+                + "group members: \(result.counts.members.formatted())")
             if !result.summary.unknownTypes.isEmpty {
                 line("\(messages(result.summary.unknownTypes.values.reduce(0, +))) of a type this app does not know, "
                     + "kept with their text (\(types))")

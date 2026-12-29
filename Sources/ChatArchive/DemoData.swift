@@ -83,7 +83,7 @@ enum DemoData {
             """
             ZWAMESSAGE (Z_PK, ZCHATSESSION, ZGROUPMEMBER, ZISFROMME, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE, ZSTANZAID)
             """,
-            "ZWAGROUPMEMBER (Z_PK, ZMEMBERJID)", "ZWAMEDIAITEM (ZMESSAGE, ZTITLE, ZMEDIALOCALPATH)",
+            "ZWAGROUPMEMBER (Z_PK, ZMEMBERJID, ZCHATSESSION)", "ZWAMEDIAITEM (ZMESSAGE, ZTITLE, ZMEDIALOCALPATH, ZMETADATA)",
             "ZWAPROFILEPUSHNAME (ZJID, ZPUSHNAME)",
         ] { try database.execute("CREATE TABLE \(table)") }
 
@@ -91,16 +91,20 @@ enum DemoData {
         /// `minutes` counts back from 14 March 2025, 09:41 UTC.
         func message(
             _ chat: Int64, _ text: String?, minutes: Double, type: Int64 = 0, me: Bool = false, member: Int64? = nil,
-            caption: String? = nil, file: String? = nil
+            caption: String? = nil, file: String? = nil, answers: Int64? = nil, forwarded: Bool = false
         ) throws {
             id += 1
             try database.execute("INSERT INTO ZWAMESSAGE VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
                 .integer(id), .integer(chat), member.map { .integer($0) } ?? .null, .integer(me ? 1 : 0),
                 .real(763_638_060 - minutes * 60), text.map { .text($0) } ?? .null, .integer(type), .text("DEMO\(id)"),
             ])
-            if caption != nil || file != nil {
-                try database.execute("INSERT INTO ZWAMEDIAITEM VALUES (?, ?, ?)", [
+            // As in the spec: field 5 is the ID of the message answered, field 17 how often it was forwarded.
+            let answered = answers.map { [UInt8]("DEMO\($0)".utf8) }.map { [0x2A, UInt8($0.count)] + $0 } ?? []
+            let metadata = answered + (forwarded ? [0x88, 0x01, 0x01] : [])
+            if caption != nil || file != nil || !metadata.isEmpty {
+                try database.execute("INSERT INTO ZWAMEDIAITEM VALUES (?, ?, ?, unhex(?))", [
                     .integer(id), caption.map { .text($0) } ?? .null, file.map { .text($0) } ?? .null,
+                    .text(metadata.map { String(format: "%02x", $0) }.joined()),
                 ])
             }
         }
@@ -125,19 +129,21 @@ enum DemoData {
             try message(1, nil, minutes: 50, type: 3, file: "Media/voice.opus")
             try message(1, nil, minutes: 40, type: 14)
             try message(1, "Can we get 2 tickets to the lighthouse in April", minutes: 0)
-            try message(1, "Yes, I will book tomorrow", minutes: -3, me: true)
+            try message(1, "Yes, I will book tomorrow", minutes: -3, me: true, answers: id)
+            try message(1, "The lighthouse opens at 10", minutes: -8, forwarded: true)
+            try message(1, "Is it still there?", minutes: -9, me: true, answers: 9_999_999)
 
             try chat(2, "120363000000000001@g.us", "Book club", isGroup: true)
             let members = [(1, pedro), (2, "4512345678@s.whatsapp.net"), (3, "99@lid")]
             for (member, jid) in members {
-                try database.execute("INSERT INTO ZWAGROUPMEMBER VALUES (?, ?)", [.integer(Int64(member)), .text(jid)])
+                try database.execute("INSERT INTO ZWAGROUPMEMBER VALUES (?, ?, 2)", [.integer(Int64(member)), .text(jid)])
             }
             try message(2, "Book club", minutes: 500, type: 6)
             try message(2, "Rødkål efter lighthouse-turen 🚲", minutes: 300, member: 2)
             try message(2, "我们要去灯塔吗", minutes: 280, member: 3)
             try message(2, "Which book is next?", minutes: 270, type: 46, me: true)
             try message(2, nil, minutes: 265, type: 66, member: 2)
-            try message(2, "Lighthouse again", minutes: 250, member: 1)
+            try message(2, "Lighthouse again", minutes: 250, member: 1, answers: id - 3)
             try message(2, "pay", minutes: 240, type: 99, member: 3)
             try message(2, nil, minutes: 230, type: 15, member: 2)
 

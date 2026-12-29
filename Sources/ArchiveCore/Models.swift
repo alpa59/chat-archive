@@ -31,6 +31,14 @@ public struct SourceChat: Equatable, Sendable {
     public let isGroup: Bool
     public let messageCount: Int
     public let lastMessageAt: Date?
+    /// Empty when it is not a group.
+    var members: [SourceMember] = []
+}
+
+public struct SourceMember: Equatable, Sendable {
+    /// The one with the phone number, when the contacts tell which number belongs to a hidden ID.
+    let jid: String
+    let name: String
 }
 
 public enum MessageKind: String, Sendable {
@@ -51,6 +59,9 @@ public struct SourceMessage: Equatable, Sendable {
     public let text: String?
     /// The file's path on the phone.
     var mediaPath: String?
+    /// WhatsApp's ID of the message this one answers.
+    var replyTo: String?
+    var isForwarded = false
 }
 
 /// `read` is always the sum of `delivered` and the three reasons for leaving a row out.
@@ -60,6 +71,8 @@ public struct ReadSummary: Equatable, Sendable {
     public var pollVotes = 0
     public var statusUpdates = 0
     public var withoutChat = 0
+    public var replies = 0
+    public var forwarded = 0
     /// WhatsApp's type number and how many messages had it. These are delivered as `.unsupported`.
     public var unknownTypes: [Int: Int] = [:]
 
@@ -71,6 +84,8 @@ public struct ReadSummary: Equatable, Sendable {
         total.pollVotes += other.pollVotes
         total.statusUpdates += other.statusUpdates
         total.withoutChat += other.withoutChat
+        total.replies += other.replies
+        total.forwarded += other.forwarded
         total.unknownTypes.merge(other.unknownTypes, uniquingKeysWith: +)
     }
 }
@@ -112,6 +127,42 @@ public struct ArchivedMessage: Identifiable, Equatable, Sendable {
     public let kind: MessageKind
     public let text: String?
     public var media: MediaFile?
+    /// WhatsApp's ID of the message this one answers.
+    var replyTo: String?
+    public var isForwarded = false
+    /// The message this one answers, when it is in the archive.
+    public var original: LinkedMessage?
+    /// Oldest first.
+    public var answers: [LinkedMessage] = []
+
+    public var isReply: Bool { replyTo != nil }
+}
+
+/// The other end of a reply.
+public struct LinkedMessage: Identifiable, Equatable, Sendable {
+    public let id: Int64
+    public let sentAt: Date
+    public let isFromMe: Bool
+    public let senderName: String?
+    public let kind: MessageKind
+    public let text: String?
+
+    init(_ message: ArchivedMessage) {
+        id = message.id
+        sentAt = message.sentAt
+        isFromMe = message.isFromMe
+        senderName = message.senderName
+        kind = message.kind
+        text = message.text
+    }
+}
+
+public struct ArchivedMember: Identifiable, Equatable, Sendable {
+    let jid: String
+    public let name: String
+    public var id: String { jid }
+    /// Nil for hidden IDs.
+    public var phoneNumber: String? { WhatsAppReader.phoneNumber(of: jid) }
 }
 
 public struct ImportCounts: Equatable, Sendable {
@@ -120,6 +171,7 @@ public struct ImportCounts: Equatable, Sendable {
     public var unchanged = 0
     /// Messages whose photo or other file is not in the backup.
     public var filesMissing = 0
+    public var members = 0
 
     public init(added: Int = 0, updated: Int = 0, unchanged: Int = 0, filesMissing: Int = 0) {
         self.added = added

@@ -46,6 +46,20 @@ struct ChooseChatsStep: View {
                 Button("Select all") { model.chosen.formUnion(keys) }
                 Button("Select none") { model.chosen.subtract(keys) }
             }
+            if shown.count > 1 {
+                ForEach(shown, id: \.variant) { source in
+                    let title = source.variant.title
+                    let own = keys.filter { $0.variant == source.variant }
+                    HStack(spacing: Theme.Space.small) {
+                        Text(verbatim: title).font(Theme.body).foregroundStyle(Theme.text)
+                        Spacer()
+                        Button("Select all") { model.chosen.formUnion(own) }
+                            .accessibilityLabel("Select all, \(title)")
+                        Button("Select none") { model.chosen.subtract(own) }
+                            .accessibilityLabel("Select none, \(title)")
+                    }
+                }
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(shown, id: \.variant) { source in

@@ -15,7 +15,8 @@ public static class DiagnosticReport
         if (summary != null)
         {
             lines.Add($"Read: {summary.Read}, imported: {summary.Delivered}, poll votes: {summary.PollVotes}, "
-                + $"status updates: {summary.StatusUpdates}, without chat: {summary.WithoutChat}");
+                + $"status updates: {summary.StatusUpdates}, without chat: {summary.WithoutChat}, "
+                + $"replies: {summary.Replies}, forwarded: {summary.Forwarded}");
             lines.AddRange(summary.UnknownTypes.OrderBy(t => t.Key).Select(t => $"Unknown type {t.Key}: {t.Value}"));
         }
         return string.Join(Environment.NewLine, lines);

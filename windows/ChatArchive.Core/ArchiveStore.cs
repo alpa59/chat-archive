@@ -32,34 +32,48 @@ public sealed class ArchiveStore : IDisposable
     {
         long version = 0;
         database.Query("PRAGMA user_version", row => version = row.Int(0) ?? 0);
-        // 2 is the number of the same layout on the Mac.
-        if (version is not (0 or 2)) throw new NewerArchiveException();
+        // The numbers are those of the same layouts on the Mac.
+        if (version is not (0 or 2 or 3)) throw new NewerArchiveException();
         database.Execute("PRAGMA journal_mode = WAL");
         database.Execute("PRAGMA secure_delete = ON");
         database.Execute("PRAGMA foreign_keys = ON");
-        if (version == 2) return;
+        if (version == 3) return;
         database.Transaction(() =>
         {
+            if (version == 0) CreateFirstTables();
+            database.Execute("ALTER TABLE messages ADD COLUMN reply_to TEXT");
+            database.Execute("ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0");
+            database.Execute("CREATE INDEX messages_by_reply ON messages (chat_id, reply_to) WHERE reply_to IS NOT NULL");
             database.Execute("""
-                CREATE TABLE phones (
-                    id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, variant TEXT NOT NULL, name TEXT NOT NULL,
-                    last_import REAL NOT NULL, UNIQUE (device_id, variant))
+                CREATE TABLE members (
+                    chat_id INTEGER NOT NULL REFERENCES chats ON DELETE CASCADE, jid TEXT NOT NULL, name TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, jid)) WITHOUT ROWID
                 """);
-            database.Execute("""
-                CREATE TABLE chats (
-                    id INTEGER PRIMARY KEY, phone_id INTEGER NOT NULL REFERENCES phones ON DELETE CASCADE,
-                    jid TEXT NOT NULL, name TEXT NOT NULL, is_group INTEGER NOT NULL, UNIQUE (phone_id, jid))
-                """);
-            database.Execute("""
-                CREATE TABLE messages (
-                    id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats ON DELETE CASCADE,
-                    key TEXT NOT NULL, sent_at REAL NOT NULL, is_from_me INTEGER NOT NULL, sender TEXT,
-                    kind TEXT NOT NULL, text TEXT, media TEXT, UNIQUE (chat_id, key))
-                """);
-            database.Execute("CREATE INDEX messages_by_date ON messages (chat_id, sent_at, id)");
-            database.Execute("CREATE VIRTUAL TABLE message_text USING fts5(body, tokenize = 'unicode61 remove_diacritics 0')");
-            database.Execute("PRAGMA user_version = 2");
+            database.Execute("PRAGMA user_version = 3");
         });
+    }
+
+    /// The layout of version 2.
+    void CreateFirstTables()
+    {
+        database.Execute("""
+            CREATE TABLE phones (
+                id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, variant TEXT NOT NULL, name TEXT NOT NULL,
+                last_import REAL NOT NULL, UNIQUE (device_id, variant))
+            """);
+        database.Execute("""
+            CREATE TABLE chats (
+                id INTEGER PRIMARY KEY, phone_id INTEGER NOT NULL REFERENCES phones ON DELETE CASCADE,
+                jid TEXT NOT NULL, name TEXT NOT NULL, is_group INTEGER NOT NULL, UNIQUE (phone_id, jid))
+            """);
+        database.Execute("""
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats ON DELETE CASCADE,
+                key TEXT NOT NULL, sent_at REAL NOT NULL, is_from_me INTEGER NOT NULL, sender TEXT,
+                kind TEXT NOT NULL, text TEXT, media TEXT, UNIQUE (chat_id, key))
+            """);
+        database.Execute("CREATE INDEX messages_by_date ON messages (chat_id, sent_at, id)");
+        database.Execute("CREATE VIRTUAL TABLE message_text USING fts5(body, tokenize = 'unicode61 remove_diacritics 0')");
     }
 
     // Browse
@@ -139,15 +153,39 @@ public sealed class ArchiveStore : IDisposable
         ORDER BY sent_at, id LIMIT $3
         """, chat, message, limit);
 
+    /// A key starts with WhatsApp's ID and a space.
+    /// The + keeps SQLite on messages_by_reply. By date it would go through the whole chat for each message.
+    public MessageLinks Links(ArchivedMessage message) => new(
+        message.ReplyTo is { } id
+            ? Read("WHERE chat_id = $1 AND key >= $2 AND key < $3 ORDER BY key LIMIT 1", message.ChatId, id + " ", id + "!").FirstOrDefault()
+            : null,
+        Read("""
+            WHERE chat_id = $1 AND reply_to = (SELECT substr(key, 1, instr(key, ' ') - 1) FROM messages WHERE id = $2)
+            ORDER BY +sent_at, id
+            """, message.ChatId, message.Id));
+
+    /// By name, those with only a number last.
+    public List<Member> Members(long chat)
+    {
+        lock (gate)
+        {
+            var members = new List<Member>();
+            database.Query("SELECT jid, name FROM members WHERE chat_id = $1 ORDER BY name LIKE '+%', name COLLATE NOCASE, jid",
+                row => members.Add(new Member(row.GetString(0), row.GetString(1))), chat);
+            return members;
+        }
+    }
+
     /// `clause` is one of this class's own constants, never input.
     List<ArchivedMessage> Read(string clause, params object?[] values)
     {
         lock (gate)
         {
             var messages = new List<ArchivedMessage>();
-            database.Query($"SELECT id, chat_id, sent_at, is_from_me, sender, kind, text, media FROM messages {clause}",
+            database.Query($"SELECT id, chat_id, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded FROM messages {clause}",
                 row => messages.Add(new ArchivedMessage(row.GetInt64(0), row.GetInt64(1), row.GetDouble(2), row.GetInt64(3) == 1,
-                    row.Text(4), Enum.Parse<MessageKind>(row.GetString(5)), row.Text(6), MediaFile.FromJson(row.Text(7)))), values);
+                    row.Text(4), Enum.Parse<MessageKind>(row.GetString(5)), row.Text(6), MediaFile.FromJson(row.Text(7)),
+                    row.Text(8), row.GetInt64(9) == 1)), values);
             return messages;
         }
     }
@@ -212,7 +250,7 @@ public sealed class ArchiveStore : IDisposable
             {
                 foreach (var source in sources)
                 {
-                    var chats = SaveChats(source, backup);
+                    var chats = SaveChats(source, backup, ref counts);
                     summary.Add(read(source, message => Save(message, chats[message.ChatJid], source.Files, ref counts)));
                 }
             });
@@ -220,16 +258,26 @@ public sealed class ArchiveStore : IDisposable
         }
     }
 
-    Dictionary<string, long> SaveChats(ImportSource source, BackupInfo backup)
+    Dictionary<string, long> SaveChats(ImportSource source, BackupInfo backup, ref ImportCounts counts)
     {
         var phone = Id("""
             INSERT INTO phones (device_id, variant, name, last_import) VALUES ($1, $2, $3, $4)
             ON CONFLICT DO UPDATE SET name = excluded.name, last_import = excluded.last_import RETURNING id
             """, backup.DeviceId, source.Variant.ToString(), backup.DeviceName, AppleTime.Seconds(DateTimeOffset.UtcNow));
-        return source.Chats.ToDictionary(chat => chat.Jid, chat => Id("""
-            INSERT INTO chats (phone_id, jid, name, is_group) VALUES ($1, $2, $3, $4)
-            ON CONFLICT DO UPDATE SET name = excluded.name, is_group = excluded.is_group RETURNING id
-            """, phone, chat.Jid, chat.Name, chat.IsGroup ? 1L : 0L));
+        var ids = new Dictionary<string, long>();
+        foreach (var chat in source.Chats)
+        {
+            var id = ids[chat.Jid] = Id("""
+                INSERT INTO chats (phone_id, jid, name, is_group) VALUES ($1, $2, $3, $4)
+                ON CONFLICT DO UPDATE SET name = excluded.name, is_group = excluded.is_group RETURNING id
+                """, phone, chat.Jid, chat.Name, chat.IsGroup ? 1L : 0L);
+            if (chat.Members.Count == 0) continue;
+            database.Execute("DELETE FROM members WHERE chat_id = $1", id);
+            foreach (var member in chat.Members)
+                database.Execute("INSERT INTO members (chat_id, jid, name) VALUES ($1, $2, $3)", id, member.Jid, member.Name);
+            counts = counts with { Members = counts.Members + chat.Members.Count };
+        }
+        return ids;
     }
 
     void Save(SourceMessage message, long chat, BackupFiles? files, ref ImportCounts counts)
@@ -242,7 +290,8 @@ public sealed class ArchiveStore : IDisposable
         if (existing != null)
         {
             if (existing.SentAt == message.SentAt && existing.SenderName == message.SenderName && existing.Kind == message.Kind
-                && existing.Text == message.Text && existing.Media == media)
+                && existing.Text == message.Text && existing.Media == media
+                && existing.ReplyTo == message.ReplyTo && existing.IsForwarded == message.IsForwarded)
             {
                 counts = counts with { Unchanged = counts.Unchanged + 1 };
                 return;
@@ -253,12 +302,13 @@ public sealed class ArchiveStore : IDisposable
         else counts = counts with { Added = counts.Added + 1 };
 
         var id = Id("""
-            INSERT INTO messages (chat_id, key, sent_at, is_from_me, sender, kind, text, media)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            INSERT INTO messages (chat_id, key, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             ON CONFLICT DO UPDATE SET sent_at = excluded.sent_at, sender = excluded.sender, kind = excluded.kind,
-                text = excluded.text, media = excluded.media RETURNING id
+                text = excluded.text, media = excluded.media, reply_to = excluded.reply_to,
+                forwarded = excluded.forwarded RETURNING id
             """, chat, message.Key, message.SentAt, message.IsFromMe ? 1L : 0L, message.SenderName, message.Kind.ToString(),
-            message.Text, media?.ToJson());
+            message.Text, media?.ToJson(), message.ReplyTo, message.IsForwarded ? 1L : 0L);
         if (message.Text != null)
             database.Execute("INSERT INTO message_text (rowid, body) VALUES ($1, $2)", id, TextFolding.Fold(message.Text));
     }

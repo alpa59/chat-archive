@@ -105,7 +105,7 @@ You can then move `Chat Archive.app` from the folder `dist` to Applications. To 
 
 ### 4. Choose chats
 
-If the backup is encrypted, type the password from **Encrypt local backup**. It is not saved. Then tick the chats you want and click **Import**.
+If the backup is encrypted, type the password from **Encrypt local backup**. It is not saved. Then tick the chats you want and click **Import**. If the phone has both WhatsApp and WhatsApp Business, each has its own **Select all** and **Select none**.
 
 ![Choosing chats](docs/images/mac-3-chats.png)
 
@@ -121,6 +121,9 @@ The app shows what was imported and what to put back.
 - **Previous** and **Next** go through the hits, or use ⌘G and ⇧⌘G.
 - Narrow the search by chat and date, and by phone when there is more than one.
 - Click a photo to see it large. Voice messages, videos and documents open from the chat.
+- A reply shows the message it answers, and a message shows who answered it. Click either line to go to the other. Forwarded messages are marked.
+- In a group, click **Members** to see names and phone numbers.
+- Chats imported with an earlier version get replies and members when you import them again.
 - For newer messages, choose **Phones > Import again**.
 
 ### Where the chats are, and how to delete them
@@ -176,7 +179,7 @@ Keep this order. Otherwise WhatsApp could upload your chats to iCloud without it
 
 ![The import page with an encrypted backup](docs/images/windows-1-backup.png)
 
-4. Tick the chats you want, or click **Select all**. Only the chats you tick are imported.
+4. Tick the chats you want, or click **Select all**. If the phone has both WhatsApp and WhatsApp Business, each has its own **Select all** and **Select none**. Only the chats you tick are imported.
 5. Click **Import**. Keep the app open until it shows how many messages were imported.
 
 ![Choosing chats](docs/images/windows-2-chats.png)
@@ -198,6 +201,9 @@ The app shows what was imported and what to put back.
 - Narrow the search with the chat menu and the dates. With more than one phone, there is also a phone menu.
 - Without a search word you can read whole chats.
 - Click a small photo to see it large. Voice messages, videos and documents have **Save a copy**.
+- A reply shows the message it answers, and a message shows who answered it. Click either line to go to the other. Forwarded messages are marked.
+- In a group, click **Members** to see names and phone numbers.
+- Chats imported with an earlier version get replies and members when you import them again.
 
 ![Searching on Windows](docs/images/windows-4-search.png)
 

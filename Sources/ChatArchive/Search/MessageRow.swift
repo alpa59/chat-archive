@@ -5,13 +5,14 @@ import SwiftUI
 struct MessageRow: View {
     let message: ArchivedMessage
     let words: [String]
-    let isCurrentHit: Bool
+    let isMarked: Bool
+    let jump: (LinkedMessage) -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.medium) {
             Text(verbatim: Stamp.full(message.sentAt))
                 .font(Theme.stamp)
-                .foregroundStyle(isCurrentHit ? Theme.text : Theme.muted)
+                .foregroundStyle(isMarked ? Theme.text : Theme.muted)
                 .frame(width: Theme.Size.stampColumn, alignment: .leading)
             Text(verbatim: message.isFromMe ? "You" : message.senderName ?? "")
                 .font(Theme.bodyMedium)
@@ -20,18 +21,45 @@ struct MessageRow: View {
                 .frame(width: Theme.Size.nameColumn, alignment: .leading)
                 .help(Text(verbatim: message.senderName ?? ""))
             VStack(alignment: .leading, spacing: Theme.Space.tight) {
+                if message.isForwarded { Text(verbatim: "Forwarded").font(Theme.meta).foregroundStyle(Theme.secondary) }
+                if message.isReply { original }
                 words(of: message)
                     .font(Theme.body)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if message.media != nil { MediaView(message: message) }
+                ForEach(message.answers) { answer in
+                    link("Answered by \(answer.sender), \(Stamp.full(answer.sentAt))", to: answer)
+                        .help("Show the answer")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, Theme.Space.page)
         .padding(.vertical, Theme.Space.tight)
-        .background(isCurrentHit ? Theme.raised : .clear)
-        .accessibilityElement(children: message.media == nil ? .combine : .contain)
+        .background(isMarked ? Theme.raised : .clear)
+        .accessibilityElement(children: message.media == nil && message.original == nil && message.answers.isEmpty ? .combine : .contain)
+    }
+
+    /// What this message answers, in one line.
+    private var original: some View {
+        HStack(spacing: Theme.Space.small) {
+            Theme.muted.frame(width: Theme.Size.quoteBar)
+            if let original = message.original {
+                link("\(original.sender): \(original.line)", to: original).help("Show the message this answers")
+            } else {
+                Text(verbatim: "Answers a message that is not here").font(Theme.meta).foregroundStyle(Theme.secondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func link(_ text: String, to other: LinkedMessage) -> some View {
+        Button { jump(other) } label: {
+            Text(verbatim: text).font(Theme.meta).foregroundStyle(Theme.secondary).lineLimit(1).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
     }
 
     private func words(of message: ArchivedMessage) -> Text {
@@ -53,6 +81,17 @@ struct MessageRow: View {
             marked[lower..<upper].backgroundColor = Theme.highlighter
         }
         return marked
+    }
+}
+
+extension LinkedMessage {
+    var sender: String { isFromMe ? "You" : senderName ?? "Unknown member" }
+
+    /// The start of the text, or what it is when it has none.
+    var line: String {
+        guard let text else { return kind.title }
+        let start = text.prefix(200).split(whereSeparator: \.isNewline).joined(separator: " ")
+        return [.text, .link, .unsupported].contains(kind) ? start : "\(kind.title)  \(start)"
     }
 }
 

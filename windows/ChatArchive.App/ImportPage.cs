@@ -185,12 +185,20 @@ sealed class ImportPage : UserControl
             var wanted = TextFolding.Fold(filter.Text ?? "");
             foreach (var b in boxes) b.Box.IsVisible = b.Folded.Contains(wanted, StringComparison.Ordinal);
         };
-        void Set(bool value) { foreach (var b in boxes.Where(b => b.Box.IsVisible)) b.Box.IsChecked = value; }
+        void Set(bool value, WhatsAppVariant? only = null)
+        {
+            foreach (var b in boxes.Where(b => b.Box.IsVisible && (only == null || b.Variant == only))) b.Box.IsChecked = value;
+        }
 
         var top = Ui.Column(12);
         foreach (var variant in prepared.WithoutChats)
             top.Children.Add(Ui.Text($"{variant.Title()} is on this phone, but its chats are not in the backup. End-to-end encrypted backup is probably still on", "Secondary"));
         top.Children.Add(Ui.Row(8, filter, Ui.Button("Select all", () => Set(true)), Ui.Button("Select none", () => Set(false))));
+        if (prepared.Sources.Count > 1)
+            foreach (var variant in prepared.Sources.Select(s => s.Variant))
+                top.Children.Add(Ui.Columns("288,Auto", Ui.Text(variant.Title()), Ui.Row(8,
+                    Ui.Button("Select all", () => Set(true, variant)).Named($"Select all, {variant.Title()}"),
+                    Ui.Button("Select none", () => Set(false, variant)).Named($"Select none, {variant.Title()}"))));
         var bottom = Ui.Row(8, import, Ui.Button("Start over", () => { service.Discard(); ShowGuide(); }));
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(bottom, Dock.Bottom);
@@ -237,6 +245,8 @@ sealed class ImportPage : UserControl
         };
         if (counts.FilesMissing > 0)
             lines.Add(Ui.Text($"Photos and other files not in the backup: {Ui.Count(counts.FilesMissing)}", "Secondary"));
+        lines.Add(Ui.Text($"Replies found: {Ui.Count(summary.Replies)}, forwarded messages: {Ui.Count(summary.Forwarded)}, "
+            + $"group members: {Ui.Count(counts.Members)}", "Secondary"));
         if (summary.UnknownTypes.Count > 0)
             lines.Add(Ui.Text($"{Messages(summary.UnknownTypes.Values.Sum())} of a type this app does not know, kept with their text ("
                 + string.Join(", ", summary.UnknownTypes.OrderBy(t => t.Key).Select(t => $"type {t.Key}: {Ui.Count(t.Value)}")) + ")", "Secondary"));

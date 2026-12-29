@@ -22,8 +22,9 @@ import Testing
         ) { _, deliver in
             for number in 1...1_000 {
                 try deliver(SourceMessage(
-                    key: "\(number)", chatJID: "a", sentAt: start + Double(number) * 60, isFromMe: false,
-                    senderName: "a", kind: .text, text: "m\(number)" + (number % 100 == 0 ? " boat" : "")))
+                    key: "\(number) in a", chatJID: "a", sentAt: start + Double(number) * 60, isFromMe: false,
+                    senderName: "a", kind: .text, text: "m\(number)" + (number % 100 == 0 ? " boat" : ""),
+                    replyTo: number == 1_000 ? "5" : nil))
             }
             try deliver(SourceMessage(
                 key: "x", chatJID: "b", sentAt: start + 100_000, isFromMe: true, senderName: nil, kind: .text,
@@ -62,6 +63,23 @@ import Testing
             await model.nextHit()
             await model.nextHit()
             #expect(model.currentHit?.text == "m1000 boat")
+        }
+    }
+
+    @Test func jumpsToTheOriginalAndBack() async throws {
+        try await withModel { model in
+            model.text = "boat"
+            await model.update()
+            await model.open(try #require(model.rows.first).chat)
+            await model.jump(to: try #require(model.messages.last?.original))
+            let original = try #require(model.messages.first { $0.id == model.marked })
+            #expect(original.text == "m5")
+            #expect(model.target?.message == original.id)
+            #expect(model.hitPosition == 10)
+            await model.jump(to: try #require(original.answers.first))
+            #expect(model.messages.first { $0.id == model.marked }?.text == "m1000 boat")
+            await model.previousHit()
+            #expect(model.marked == model.currentHit?.id)
         }
     }
 

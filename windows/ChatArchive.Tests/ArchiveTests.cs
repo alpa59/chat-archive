@@ -96,11 +96,58 @@ public sealed class ArchiveTests : IDisposable
         Assert.Equal(all.Skip(59).Take(10), store.MessagesAfter(chat, page[^1].Id, 10));
     }
 
+    [Fact] public void RepliesAreLinkedBothWays()
+    {
+        Import(store,
+        [
+            Message("Q in x", "question", date: 1), Message("QQ in x", "another", date: 2),
+            Message("A1 out ", "first", date: 3, fromMe: true, replyTo: "Q"), Message("A2 in x", "second", date: 4, replyTo: "Q"),
+            Message("A3 in x", "lost", date: 5, replyTo: "GONE"), Message("Q in x", "same ID", "b", 6),
+        ]);
+        var links = store.Messages(store.Chats(null).First(c => c.Jid == "a").Id, null, 10).Select(store.Links).ToList();
+        Assert.Equal([null, null, "question", "question", null], links.Select(l => l.Original?.Text));
+        Assert.Equal(["first", "second"], links[0].Answers.Select(a => a.Text));
+        Assert.All(links.Skip(1), l => Assert.Empty(l.Answers));
+    }
+
+    [Fact] public void ImportingAgainAddsLinksToAnOlderArchive()
+    {
+        using var other = new TempFolder();
+        using (var old = new ArchiveStore(other.Path)) Import(old, [Message("Q in x", "question", date: 1), Message("A out ", "answer", date: 2)]);
+        using (var file = new SqliteFile(other.At("Archive.sqlite")))
+            foreach (var sql in new[]
+            {
+                "DROP TABLE members", "DROP INDEX messages_by_reply", "ALTER TABLE messages DROP COLUMN reply_to",
+                "ALTER TABLE messages DROP COLUMN forwarded", "PRAGMA user_version = 2",
+            }) file.Execute(sql);
+        using var upgraded = new ArchiveStore(other.Path);
+        Assert.Equal(new ImportCounts(0, 1, 1, 0), Import(upgraded,
+            [Message("Q in x", "question", date: 1), Message("A out ", "answer", date: 2, replyTo: "Q", forwarded: true)]));
+        var answer = upgraded.Messages(upgraded.Chats(null)[0].Id, null, 10)[1];
+        Assert.Equal(("question", true), (upgraded.Links(answer).Original?.Text, answer.IsForwarded));
+    }
+
+    [Fact] public void MembersFollowThePhoneAndGoWithIt()
+    {
+        List<Member> Members(params Member[] members)
+        {
+            store.ImportMessages(Info(), [new ImportSource(WhatsAppVariant.Personal, [new SourceChat("g", "Book club", true, 0, null) { Members = members }], null)],
+                (_, _) => new ReadSummary());
+            return store.Members(store.Chats(null)[0].Id);
+        }
+        var number = new Member("4512345678@s.whatsapp.net", "+4512345678");
+        Assert.Equal([new Member("9@lid", "zanzibar"), number], Members(number, new Member("9@lid", "zanzibar")));
+        Assert.Equal([number], Members(number));
+        Assert.Equal([number], Members());
+        store.DeletePhone(store.Phones()[0].Id);
+        Assert.False(FilesContain("4512345678"));
+    }
+
     [Fact] public void NewerArchiveIsRefused()
     {
         using var other = new TempFolder();
         new ArchiveStore(other.Path).Dispose();
-        using (var file = new SqliteFile(other.At("Archive.sqlite"))) file.Execute("PRAGMA user_version = 3");
+        using (var file = new SqliteFile(other.At("Archive.sqlite"))) file.Execute("PRAGMA user_version = 4");
         Assert.Throws<NewerArchiveException>(() => new ArchiveStore(other.Path));
     }
 

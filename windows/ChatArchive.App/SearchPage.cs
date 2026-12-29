@@ -185,28 +185,28 @@ sealed class SearchPage : UserControl
         await Show(hits[hitIndex].Id);
     }
 
-    /// Shows a page of the open chat around a message, or its end.
-    async Task Show(long? around)
+    /// Shows a page of the open chat around a message, or its end. A click on a reply marks the message it leads to.
+    async Task Show(long? around, bool mark = false)
     {
         if (open is not { } chat) return;
-        var (messages, earlier, later) = await Task.Run(() =>
+        var (messages, links, earlier, later) = await Task.Run(() =>
         {
             var page = store.Messages(chat.Id, around, PageSize);
-            return (page, page.Count > 0 && store.MessagesBefore(chat.Id, page[0].Id, 1).Count > 0,
+            return (page, page.Select(store.Links).ToList(), page.Count > 0 && store.MessagesBefore(chat.Id, page[0].Id, 1).Count > 0,
                 page.Count > 0 && store.MessagesAfter(chat.Id, page[^1].Id, 1).Count > 0);
         });
         if (open != chat) return;
         pictures.Cancel();
         pictures = new CancellationTokenSource();
 
-        var current = hits.Count > 0 ? hits[hitIndex].Id : (long?)null;
+        var current = mark ? around : hits.Count > 0 ? hits[hitIndex].Id : (long?)null;
         var loads = new List<Func<Task>>();
         var column = new StackPanel { Margin = new Thickness(0, 8) };
         Control? target = null;
         if (earlier) column.Children.Add(More("Show earlier messages", messages[0].Id));
-        foreach (var message in messages)
+        foreach (var (message, linked) in messages.Zip(links))
         {
-            var row = MessageRow(message, message.Id == current, loads);
+            var row = MessageRow(message, linked, message.Id == current, loads);
             if (message.Id == around) target = row;
             column.Children.Add(row);
         }
@@ -243,6 +243,7 @@ sealed class SearchPage : UserControl
         name.FontSize = 18;
         var number = Ui.Stamp(chat.PhoneNumber is { } n && n != chat.Name ? n : "", "Secondary");
         var right = Ui.Row(8);
+        if (chat.IsGroup) right.Children.Add(Ui.Button("Members", () => ShowMembers(chat)));
         if (hitCount > 0)
         {
             var older = Ui.Button("Older", () => MoveHit(1));
@@ -256,16 +257,27 @@ sealed class SearchPage : UserControl
         return Ui.Column(0, grid, Ui.Rule());
     }
 
-    Border MessageRow(ArchivedMessage message, bool isHit, List<Func<Task>> loads)
+    Border MessageRow(ArchivedMessage message, MessageLinks links, bool isHit, List<Func<Task>> loads)
     {
         var words = new StackPanel { Spacing = 4 };
-        var isPlain = message.Kind is MessageKind.Text or MessageKind.Link or MessageKind.Unsupported;
+        var isPlain = IsPlain(message);
+        if (message.IsForwarded) words.Children.Add(Ui.Text("Forwarded", "Secondary", 12));
+        if (message.ReplyTo != null)
+            words.Children.Add(new Border
+            {
+                BorderThickness = new Thickness(2, 0, 0, 0), Padding = new Thickness(8, 0, 0, 0),
+                Child = links.Original is { } original
+                    ? Linked($"{Sender(original)}: {Start(original)}", original, "Show the message this answers")
+                    : Ui.Text("Answers a message that is not here", "Secondary", 12),
+            }.With(Border.BorderBrushProperty, "Muted"));
         if (message.Text == null || !isPlain)
             words.Children.Add(Ui.Text(message.Kind == MessageKind.Unsupported && message.Media != null ? "File" : message.Kind.Title(), "Secondary"));
         if (message.Text != null)
             words.Children.Add(new SelectableTextBlock { Text = message.Text, FontSize = 14, TextWrapping = TextWrapping.Wrap }
                 .With(TextBlock.ForegroundProperty, "Text"));
         if (message.Media is { } media) words.Children.Add(MediaView(message, media, loads));
+        foreach (var answer in links.Answers)
+            words.Children.Add(Linked($"Answered by {Sender(answer)}, {Ui.Full(AppleTime.Date(answer.SentAt))}", answer, "Show the answer"));
 
         var stamp = Ui.Stamp(Ui.Full(AppleTime.Date(message.SentAt)), isHit ? "Text" : "Muted");
         var sender = Ui.Line(message.IsFromMe ? "You" : message.SenderName ?? "", message.IsFromMe ? "Secondary" : "Text", true);
@@ -275,6 +287,29 @@ sealed class SearchPage : UserControl
         grid.ColumnSpacing = 12;
         var row = new Border { Padding = new Thickness(24, 4), Child = grid };
         return isHit ? row.With(Border.BackgroundProperty, "Raised") : row;
+    }
+
+    static bool IsPlain(ArchivedMessage message) => message.Kind is MessageKind.Text or MessageKind.Link or MessageKind.Unsupported;
+
+    static string Sender(ArchivedMessage message) => message.IsFromMe ? "You" : message.SenderName ?? "Unknown member";
+
+    /// The start of the text, or what it is when it has none.
+    static string Start(ArchivedMessage message)
+    {
+        if (message.Text is not { } text) return message.Kind.Title();
+        var start = text.Length > 200 ? text[..(char.IsHighSurrogate(text[199]) ? 199 : 200)] : text;
+        return IsPlain(message) ? start : $"{message.Kind.Title()}  {start}";
+    }
+
+    /// One line that leads to the other end of a reply.
+    Button Linked(string words, ArchivedMessage other, string hint)
+    {
+        var line = Ui.Line(words, "Secondary");
+        line.FontSize = 12;
+        var button = Ui.Button("", () => Show(other.Id, true)).Named($"{hint}. {words}");
+        (button.Content, button.Padding, button.Background, button.Cursor) = (line, new Thickness(0), Brushes.Transparent, new Cursor(StandardCursorType.Hand));
+        ToolTip.SetTip(button, hint);
+        return button;
     }
 
     // Photos and other files. They are read from the backup when shown.
@@ -360,6 +395,27 @@ sealed class SearchPage : UserControl
         if (layers.Children.Count > 1) layers.Children.RemoveAt(1);
         layers.Children[0].IsEnabled = true;
         text.Focus();
+    }
+
+    void ShowMembers(ArchivedChat chat)
+    {
+        var members = store.Members(chat.Id);
+        var rows = Ui.Column(8);
+        foreach (var member in members)
+        {
+            var isNamed = member.PhoneNumber != member.Name;
+            rows.Children.Add(Ui.Columns("*,Auto", Ui.Line(isNamed ? member.Name : "No name", isNamed ? "Text" : "Secondary"),
+                new SelectableTextBlock { Text = member.PhoneNumber ?? "Number hidden", FontFamily = Ui.Mono, FontSize = 12 }
+                    .With(TextBlock.ForegroundProperty, "Secondary")));
+        }
+        var title = Ui.Line(chat.Name, medium: true);
+        title.FontSize = 20;
+        var page = Ui.Column(16, title,
+            Ui.Text(members.Count == 0 ? "No members here yet. Import this chat again to add them"
+                : $"{(members.Count == 1 ? "1 member" : $"{Ui.Count(members.Count)} members")}. People who have left can be included", "Secondary"),
+            rows, Ui.Row(8, Ui.Button("Done", CloseLayer, true)));
+        (page.Margin, page.Width, page.HorizontalAlignment) = (new Thickness(24), 480, HorizontalAlignment.Left);
+        ShowLayer(new ScrollViewer { Content = page });
     }
 
     internal void ShowPhones()

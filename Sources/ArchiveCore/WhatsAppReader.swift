@@ -22,6 +22,10 @@ public final class WhatsAppReader {
     private var contactNames: [String: String] = [:]
     private var chatNames: [String: String] = [:]
     private var pushNames: [String: String] = [:]
+    /// The JID with the phone number, by hidden ID.
+    private var numberJIDs: [String: String] = [:]
+    private let hasMetadata: Bool
+    private let hasMembers: Bool
 
     public init(_ files: ExtractedDatabases) throws {
         // Writable, because SQLite cannot open a WAL database read-only without its -shm file. This is our own copy.
@@ -30,6 +34,10 @@ public final class WhatsAppReader {
         for (table, columns) in Self.layout {
             missing += try Self.missing(columns, of: table, in: database)
         }
+
+        // Without these the chats can still be imported, only without replies or member lists.
+        hasMetadata = try database.columns(of: "ZWAMEDIAITEM").contains("ZMETADATA")
+        hasMembers = try database.columns(of: "ZWAGROUPMEMBER").contains("ZCHATSESSION")
 
         var contacts: SQLiteDatabase?
         if let url = files.contacts {
@@ -49,6 +57,7 @@ public final class WhatsAppReader {
 
     /// Latest first. Chats without messages are left out.
     public func chats() throws -> [SourceChat] {
+        let members = try self.members()
         var chats: [SourceChat] = []
         try database.query("""
             SELECT s.ZCONTACTJID, max(s.ZGROUPINFO IS NOT NULL), count(*), max(m.ZMESSAGEDATE)
@@ -64,10 +73,30 @@ public final class WhatsAppReader {
                 name: isGroup ? chatNames[jid] ?? "Unnamed group" : name(of: jid),
                 isGroup: isGroup,
                 messageCount: Int(row.int(2) ?? 0),
-                lastMessageAt: row.double(3).map(Date.init(timeIntervalSinceReferenceDate:))
+                lastMessageAt: row.double(3).map(Date.init(timeIntervalSinceReferenceDate:)),
+                members: members[jid] ?? []
             ))
         }
         return chats
+    }
+
+    /// By the group's JID.
+    private func members() throws -> [String: [SourceMember]] {
+        guard hasMembers else { return [:] }
+        var members: [String: [SourceMember]] = [:]
+        var seen: Set<[String]> = []
+        try database.query("""
+            SELECT s.ZCONTACTJID, g.ZMEMBERJID
+            FROM ZWAGROUPMEMBER g JOIN ZWACHATSESSION s ON s.Z_PK = g.ZCHATSESSION
+            WHERE s.ZGROUPINFO IS NOT NULL ORDER BY g.Z_PK
+            """
+        ) { row in
+            guard let group = row.text(0), let member = Self.nonEmpty(row.text(1)) else { return }
+            let jid = numberJIDs[member] ?? member
+            guard seen.insert([group, jid]).inserted else { return }
+            members[group, default: []].append(SourceMember(jid: jid, name: name(of: member)))
+        }
+        return members
     }
 
     /// Counts the rows of the chosen chats and those that belong to no chat or to status updates.
@@ -76,11 +105,14 @@ public final class WhatsAppReader {
         var timesSeen: [String: Int] = [:]
         try database.query("""
             SELECT s.ZCONTACTJID, s.ZGROUPINFO IS NOT NULL, g.ZMEMBERJID, m.ZISFROMME, m.ZMESSAGEDATE,
-                m.ZTEXT, m.ZMESSAGETYPE, m.ZSTANZAID, i.title, i.path
+                m.ZTEXT, m.ZMESSAGETYPE, m.ZSTANZAID, i.title, i.path, i.metadata
             FROM ZWAMESSAGE m
             LEFT JOIN ZWACHATSESSION s ON s.Z_PK = m.ZCHATSESSION
             LEFT JOIN ZWAGROUPMEMBER g ON g.Z_PK = m.ZGROUPMEMBER
-            LEFT JOIN (SELECT ZMESSAGE, max(ZTITLE) AS title, max(ZMEDIALOCALPATH) AS path FROM ZWAMEDIAITEM GROUP BY ZMESSAGE) i
+            LEFT JOIN (
+                SELECT ZMESSAGE, max(ZTITLE) AS title, max(ZMEDIALOCALPATH) AS path,
+                    \(hasMetadata ? "max(ZMETADATA)" : "NULL") AS metadata
+                FROM ZWAMEDIAITEM GROUP BY ZMESSAGE) i
                 ON i.ZMESSAGE = m.Z_PK
             ORDER BY m.Z_PK
             """
@@ -118,6 +150,10 @@ public final class WhatsAppReader {
             timesSeen["\(chat) \(key)"] = times
             if times > 1 { key += " #\(times)" }
 
+            let link = Self.link([.deleted, .groupEvent, .system].contains(kind) ? nil : row.data(10))
+            if link.replyTo != nil { summary.replies += 1 }
+            if link.isForwarded { summary.forwarded += 1 }
+
             try each(SourceMessage(
                 key: key,
                 chatJID: chat,
@@ -126,7 +162,9 @@ public final class WhatsAppReader {
                 senderName: senderName(sender, isFromMe: isFromMe, kind: kind),
                 kind: kind,
                 text: Self.shown(text, kind: kind),
-                mediaPath: Self.path(row.text(9))
+                mediaPath: Self.path(row.text(9)),
+                replyTo: link.replyTo,
+                isForwarded: link.isForwarded
             ))
             summary.delivered += 1
         }
@@ -145,7 +183,11 @@ public final class WhatsAppReader {
                 contactNames[id.contains("@") ? id : id + "@s.whatsapp.net"] = name
             }
             if let id = Self.nonEmpty(row.text(2)) {
-                contactNames[id.contains("@") ? id : id + "@lid"] = name
+                let hidden = id.contains("@") ? id : id + "@lid"
+                contactNames[hidden] = name
+                if let id = Self.nonEmpty(row.text(0)) {
+                    numberJIDs[hidden] = id.contains("@") ? id : id + "@s.whatsapp.net"
+                }
             }
         }
     }
@@ -195,6 +237,37 @@ public final class WhatsAppReader {
         case .groupEvent, .system: text.flatMap { isCode($0) ? nil : $0 }
         default: text
         }
+    }
+
+    /// Reads protobuf fields 5 (the ID of the message answered) and 17 (times forwarded), and skips the rest.
+    /// Stops at anything it cannot follow.
+    static func link(_ metadata: Data?) -> (replyTo: String?, isForwarded: Bool) {
+        var rest = [UInt8](metadata ?? Data())[...]
+        var link: (replyTo: String?, isForwarded: Bool) = (nil, false)
+        func number() -> UInt64? {
+            var value: UInt64 = 0
+            for shift in stride(from: UInt64(0), to: 64, by: 7) {
+                guard let byte = rest.popFirst() else { return nil }
+                value |= UInt64(byte & 0x7F) << shift
+                if byte < 0x80 { return value }
+            }
+            return nil
+        }
+        while let tag = number() {
+            switch tag & 7 {
+            case 0:
+                guard let value = number() else { return link }
+                if tag >> 3 == 17 { link.isForwarded = value > 0 }
+            case 1: rest = rest.dropFirst(8)
+            case 2:
+                guard let length = number(), length <= UInt64(rest.count) else { return link }
+                if tag >> 3 == 5 { link.replyTo = nonEmpty(String(bytes: rest.prefix(Int(length)), encoding: .utf8)) }
+                rest = rest.dropFirst(Int(length))
+            case 5: rest = rest.dropFirst(4)
+            default: return link
+            }
+        }
+        return link
     }
 
     /// Stored relative to the folder Message, which the backup's paths include.

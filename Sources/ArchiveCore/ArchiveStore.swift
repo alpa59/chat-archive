@@ -24,39 +24,49 @@ public actor ArchiveStore {
     private static func prepare(_ database: SQLiteDatabase) throws {
         var version: Int64 = 0
         try database.query("PRAGMA user_version") { version = $0.int(0) ?? 0 }
-        guard version <= 2 else { throw ArchiveError.newerVersion }
+        guard version <= 3 else { throw ArchiveError.newerVersion }
 
         try database.execute("PRAGMA journal_mode = WAL")
         try database.execute("PRAGMA secure_delete = ON")
         try database.execute("PRAGMA foreign_keys = ON")
-        if version == 2 { return }
+        if version == 3 { return }
         try database.transaction {
-            if version == 1 {
-                try database.execute("ALTER TABLE messages ADD COLUMN media TEXT")
-                try database.execute("PRAGMA user_version = 2")
-                return
-            }
-            try database.execute("""
-                CREATE TABLE phones (
-                    id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, variant TEXT NOT NULL, name TEXT NOT NULL,
-                    last_import REAL NOT NULL, UNIQUE (device_id, variant))
-                """)
-            try database.execute("""
-                CREATE TABLE chats (
-                    id INTEGER PRIMARY KEY, phone_id INTEGER NOT NULL REFERENCES phones ON DELETE CASCADE,
-                    jid TEXT NOT NULL, name TEXT NOT NULL, is_group INTEGER NOT NULL, UNIQUE (phone_id, jid))
-                """)
-            try database.execute("""
-                CREATE TABLE messages (
-                    id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats ON DELETE CASCADE,
-                    key TEXT NOT NULL, sent_at REAL NOT NULL, is_from_me INTEGER NOT NULL, sender TEXT,
-                    kind TEXT NOT NULL, text TEXT, media TEXT, UNIQUE (chat_id, key))
-                """)
-            try database.execute("CREATE INDEX messages_by_date ON messages (chat_id, sent_at, id)")
+            if version == 0 { try createFirstTables(database) }
+            if version == 1 { try database.execute("ALTER TABLE messages ADD COLUMN media TEXT") }
+            try database.execute("ALTER TABLE messages ADD COLUMN reply_to TEXT")
+            try database.execute("ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0")
             try database.execute(
-                "CREATE VIRTUAL TABLE message_text USING fts5(body, tokenize = 'unicode61 remove_diacritics 0')")
-            try database.execute("PRAGMA user_version = 2")
+                "CREATE INDEX messages_by_reply ON messages (chat_id, reply_to) WHERE reply_to IS NOT NULL")
+            try database.execute("""
+                CREATE TABLE members (
+                    chat_id INTEGER NOT NULL REFERENCES chats ON DELETE CASCADE, jid TEXT NOT NULL, name TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, jid)) WITHOUT ROWID
+                """)
+            try database.execute("PRAGMA user_version = 3")
         }
+    }
+
+    /// The layout of version 2.
+    private static func createFirstTables(_ database: SQLiteDatabase) throws {
+        try database.execute("""
+            CREATE TABLE phones (
+                id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, variant TEXT NOT NULL, name TEXT NOT NULL,
+                last_import REAL NOT NULL, UNIQUE (device_id, variant))
+            """)
+        try database.execute("""
+            CREATE TABLE chats (
+                id INTEGER PRIMARY KEY, phone_id INTEGER NOT NULL REFERENCES phones ON DELETE CASCADE,
+                jid TEXT NOT NULL, name TEXT NOT NULL, is_group INTEGER NOT NULL, UNIQUE (phone_id, jid))
+            """)
+        try database.execute("""
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL REFERENCES chats ON DELETE CASCADE,
+                key TEXT NOT NULL, sent_at REAL NOT NULL, is_from_me INTEGER NOT NULL, sender TEXT,
+                kind TEXT NOT NULL, text TEXT, media TEXT, UNIQUE (chat_id, key))
+            """)
+        try database.execute("CREATE INDEX messages_by_date ON messages (chat_id, sent_at, id)")
+        try database.execute(
+            "CREATE VIRTUAL TABLE message_text USING fts5(body, tokenize = 'unicode61 remove_diacritics 0')")
     }
 
     // MARK: - Browse
@@ -100,38 +110,67 @@ public actor ArchiveStore {
     /// Oldest first, with the message in the middle, or the end of the chat when it is nil.
     public func messages(chat: Int64, around message: Int64?, limit: Int) throws -> [ArchivedMessage] {
         guard let message else {
-            return try read(
+            return try linked(read(
                 "WHERE chat_id = ? ORDER BY sent_at DESC, id DESC LIMIT ?",
                 [.integer(chat), .integer(Int64(limit))]
-            ).reversed()
+            ).reversed())
         }
         let earlier = try messages(chat: chat, before: message, limit: limit / 2)
         let rest = try read("""
             WHERE chat_id = ? AND (sent_at, id) >= (SELECT sent_at, id FROM messages WHERE id = ?)
             ORDER BY sent_at, id LIMIT ?
             """, [.integer(chat), .integer(message), .integer(Int64(limit - limit / 2))])
-        return earlier + rest
+        return try earlier + linked(rest)
     }
 
     public func messages(chat: Int64, before message: Int64, limit: Int) throws -> [ArchivedMessage] {
-        try read("""
+        try linked(read("""
             WHERE chat_id = ? AND (sent_at, id) < (SELECT sent_at, id FROM messages WHERE id = ?)
             ORDER BY sent_at DESC, id DESC LIMIT ?
-            """, [.integer(chat), .integer(message), .integer(Int64(limit))]).reversed()
+            """, [.integer(chat), .integer(message), .integer(Int64(limit))]).reversed())
     }
 
     public func messages(chat: Int64, after message: Int64, limit: Int) throws -> [ArchivedMessage] {
-        try read("""
+        try linked(read("""
             WHERE chat_id = ? AND (sent_at, id) > (SELECT sent_at, id FROM messages WHERE id = ?)
             ORDER BY sent_at, id LIMIT ?
-            """, [.integer(chat), .integer(message), .integer(Int64(limit))])
+            """, [.integer(chat), .integer(message), .integer(Int64(limit))]))
+    }
+
+    /// Adds what each message answers and what answers it. A key starts with WhatsApp's ID and a space.
+    /// The + keeps SQLite on messages_by_reply. By date it would go through the whole chat for each message.
+    private func linked(_ messages: [ArchivedMessage]) throws -> [ArchivedMessage] {
+        try messages.map { message in
+            var message = message
+            if let id = message.replyTo {
+                message.original = try read(
+                    "WHERE chat_id = ? AND key >= ? AND key < ? ORDER BY key LIMIT 1",
+                    [.integer(message.chatID), .text(id + " "), .text(id + "!")]).first.map(LinkedMessage.init)
+            }
+            message.answers = try read("""
+                WHERE chat_id = ? AND reply_to = (SELECT substr(key, 1, instr(key, ' ') - 1) FROM messages WHERE id = ?)
+                ORDER BY +sent_at, id
+                """, [.integer(message.chatID), .integer(message.id)]).map(LinkedMessage.init)
+            return message
+        }
+    }
+
+    /// By name, those with only a number last.
+    public func members(chat: Int64) throws -> [ArchivedMember] {
+        var members: [ArchivedMember] = []
+        try database.query(
+            "SELECT jid, name FROM members WHERE chat_id = ? ORDER BY name LIKE '+%', name COLLATE NOCASE, jid",
+            [.integer(chat)]
+        ) { members.append(ArchivedMember(jid: $0.text(0) ?? "", name: $0.text(1) ?? "")) }
+        return members
     }
 
     /// `clause` is one of this module's own constants, never input.
     func read(_ clause: String, _ values: [SQLiteValue]) throws -> [ArchivedMessage] {
         var messages: [ArchivedMessage] = []
         try database.query(
-            "SELECT id, chat_id, sent_at, is_from_me, sender, kind, text, media FROM messages \(clause)", values
+            "SELECT id, chat_id, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded FROM messages \(clause)",
+            values
         ) { row in
             messages.append(ArchivedMessage(
                 id: row.int(0) ?? 0,
@@ -141,7 +180,9 @@ public actor ArchiveStore {
                 senderName: row.text(4),
                 kind: row.text(5).flatMap(MessageKind.init) ?? .unsupported,
                 text: row.text(6),
-                media: row.text(7).flatMap { try? JSONDecoder().decode(MediaFile.self, from: Data($0.utf8)) }
+                media: row.text(7).flatMap { try? JSONDecoder().decode(MediaFile.self, from: Data($0.utf8)) },
+                replyTo: row.text(8),
+                isForwarded: row.int(9) == 1
             ))
         }
         return messages
@@ -171,7 +212,7 @@ public actor ArchiveStore {
         var summary = ReadSummary()
         try database.transaction {
             for source in sources {
-                let chatIDs = try saveChats(of: source, from: backup)
+                let chatIDs = try saveChats(of: source, from: backup, counts: &counts)
                 summary += try read(source) { message in
                     guard let chat = chatIDs[message.chatJID] else {
                         throw ImportError.unreadable(code: SQLITE_MISUSE)
@@ -183,7 +224,9 @@ public actor ArchiveStore {
         return (counts, summary)
     }
 
-    private func saveChats(of source: ImportSource, from backup: BackupInfo) throws -> [String: Int64] {
+    private func saveChats(
+        of source: ImportSource, from backup: BackupInfo, counts: inout ImportCounts
+    ) throws -> [String: Int64] {
         let phone = try id("""
             INSERT INTO phones (device_id, variant, name, last_import) VALUES (?, ?, ?, ?)
             ON CONFLICT DO UPDATE SET name = excluded.name, last_import = excluded.last_import RETURNING id
@@ -193,10 +236,19 @@ public actor ArchiveStore {
             ])
         var chatIDs: [String: Int64] = [:]
         for chat in source.chats {
-            chatIDs[chat.jid] = try id("""
+            let id = try id("""
                 INSERT INTO chats (phone_id, jid, name, is_group) VALUES (?, ?, ?, ?)
                 ON CONFLICT DO UPDATE SET name = excluded.name, is_group = excluded.is_group RETURNING id
                 """, [.integer(phone), .text(chat.jid), .text(chat.name), .integer(chat.isGroup ? 1 : 0)])
+            chatIDs[chat.jid] = id
+            if chat.members.isEmpty { continue }
+            try database.execute("DELETE FROM members WHERE chat_id = ?", [.integer(id)])
+            for member in chat.members {
+                try database.execute(
+                    "INSERT INTO members (chat_id, jid, name) VALUES (?, ?, ?)",
+                    [.integer(id), .text(member.jid), .text(member.name)])
+            }
+            counts.members += chat.members.count
         }
         return chatIDs
     }
@@ -225,7 +277,8 @@ public actor ArchiveStore {
         let media = message.kind == .deleted ? nil : found ?? existing?.media
         if let existing {
             if existing.sentAt == message.sentAt, existing.senderName == message.senderName,
-               existing.kind == message.kind, existing.text == message.text, existing.media == media {
+               existing.kind == message.kind, existing.text == message.text, existing.media == media,
+               existing.replyTo == message.replyTo, existing.isForwarded == message.isForwarded {
                 counts.unchanged += 1
                 return
             }
@@ -235,15 +288,17 @@ public actor ArchiveStore {
             counts.added += 1
         }
         let id = try id("""
-            INSERT INTO messages (chat_id, key, sent_at, is_from_me, sender, kind, text, media)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO messages (chat_id, key, sent_at, is_from_me, sender, kind, text, media, reply_to, forwarded)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT DO UPDATE SET sent_at = excluded.sent_at, sender = excluded.sender, kind = excluded.kind,
-                text = excluded.text, media = excluded.media RETURNING id
+                text = excluded.text, media = excluded.media, reply_to = excluded.reply_to,
+                forwarded = excluded.forwarded RETURNING id
             """, [
                 .integer(chat), .text(message.key), .real(message.sentAt.timeIntervalSinceReferenceDate),
                 .integer(message.isFromMe ? 1 : 0), message.senderName.map { .text($0) } ?? .null,
                 .text(message.kind.rawValue), message.text.map { .text($0) } ?? .null,
                 try media.map { .text(String(decoding: try JSONEncoder().encode($0), as: UTF8.self)) } ?? .null,
+                message.replyTo.map { .text($0) } ?? .null, .integer(message.isForwarded ? 1 : 0),
             ])
         if let text = message.text {
             try database.execute(

@@ -7,6 +7,7 @@ struct ConversationView: View {
     @Environment(MediaLoader.self) private var media
     /// Follows the message at the top edge, which holds the place when earlier messages are added above it.
     @State private var position = ScrollPosition(idType: Int64.self)
+    @State private var showsMembers = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,7 +25,8 @@ struct ConversationView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(model.messages) { message in
                         MessageRow(
-                            message: message, words: model.words, isCurrentHit: message.id == model.currentHit?.id)
+                            message: message, words: model.words, isMarked: message.id == model.marked,
+                            jump: { linked in Task { await model.jump(to: linked) } })
                             .onAppear { loadMore(at: message) }
                     }
                 }
@@ -39,10 +41,10 @@ struct ConversationView: View {
         }
     }
 
-    /// A hit goes in the middle, unless it is so long that its first lines would be out of sight.
+    /// A marked message goes in the middle, unless it is so long that its first lines would be out of sight.
     private var anchor: UnitPoint {
-        guard let hit = model.currentHit else { return .bottom }
-        return (hit.text ?? "").count > 1_000 ? .top : .center
+        guard let marked = model.messages.first(where: { $0.id == model.marked }) else { return .bottom }
+        return (marked.text ?? "").count > 1_000 ? .top : .center
     }
 
     private var header: some View {
@@ -58,6 +60,10 @@ struct ConversationView: View {
                     .foregroundStyle(Theme.secondary)
                     .textSelection(.enabled)
                     .fixedSize()
+            }
+            if chat.isGroup {
+                Button("Members") { showsMembers = true }
+                    .popover(isPresented: $showsMembers, arrowEdge: .bottom) { MembersView(model: model, chat: chat) }
             }
             Spacer()
             if let position = model.hitPosition {

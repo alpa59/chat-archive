@@ -254,4 +254,56 @@ import Testing
         #expect(Set(first).count == 3)
         #expect(try keys() == first)
     }
+
+    @Test func repliesAndForwardsAreRead() throws {
+        let result = try read {
+            try $0.chat(1, pedro)
+            try $0.message(1, chat: 1, "question")
+            // Field 1 as a number, field 2 with 2 bytes, field 5 "ID1", field 17 with 2.
+            try $0.message(2, chat: 1, "answer", metadata: "0801" + "1202FFFF" + "2A03494431" + "880102")
+            try $0.message(3, chat: 1, "sent on", metadata: "880101")
+            try $0.message(4, chat: 1, nil, type: 14, metadata: "2A03494431")
+        }
+        #expect(result.messages.map(\.replyTo) == [nil, "ID1", nil, nil])
+        #expect(result.messages.map(\.isForwarded) == [false, true, true, false])
+        #expect(result.summary.replies == 1)
+        #expect(result.summary.forwarded == 2)
+    }
+
+    @Test(arguments: [
+        "", "2A", "2A05494431", "2AFFFFFFFFFFFFFFFFFF01", "2A02FFFE", "2A00", "FFFFFFFFFFFFFFFFFFFFFF", "09", "0D01", "07",
+    ])
+    func damagedMetadataIsNoReply(hex: String) {
+        let bytes = stride(from: 0, to: hex.count, by: 2).map { UInt8(hex.dropFirst($0).prefix(2), radix: 16)! }
+        let link = WhatsAppReader.link(Data(bytes))
+        #expect(link.replyTo == nil)
+        #expect(!link.isForwarded)
+    }
+
+    @Test func groupMembersHaveNamesAndNumbers() throws {
+        let result = try read(contacts: { try $0.contact(pedro, "Pedro Almeida", hiddenID: "77") }) {
+            try $0.chat(1, group, name: "Book club", isGroup: true)
+            try $0.chat(2, pedro)
+            try $0.member(1, "77@lid", chat: 1)
+            try $0.member(2, pedro, chat: 1)
+            try $0.member(3, "351911111111@s.whatsapp.net", chat: 1)
+            try $0.member(4, "99@lid", chat: 1)
+            try $0.message(1, chat: 1, "a", date: 2)
+            try $0.message(2, chat: 2, "b", date: 1)
+        }
+        #expect(result.chats.map(\.members) == [[
+            SourceMember(jid: pedro, name: "Pedro Almeida"),
+            SourceMember(jid: "351911111111@s.whatsapp.net", name: "+351911111111"),
+            SourceMember(jid: "99@lid", name: "Unknown member"),
+        ], []])
+    }
+
+    @Test func chatsAreReadWithoutReplyAndMemberColumns() throws {
+        let result = try read(leavingOut: ["ZWAMEDIAITEM.ZMETADATA", "ZWAGROUPMEMBER.ZCHATSESSION"]) {
+            try $0.chat(1, group, isGroup: true)
+            try $0.message(1, chat: 1, "a")
+        }
+        #expect(result.messages.map(\.text) == ["a"])
+        #expect(result.chats.map(\.members) == [[]])
+    }
 }

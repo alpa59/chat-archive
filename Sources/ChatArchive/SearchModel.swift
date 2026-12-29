@@ -28,6 +28,8 @@ final class SearchModel {
     private(set) var openChat: ArchivedChat?
     private(set) var messages: [ArchivedMessage] = []
     private(set) var currentHit: ArchivedMessage?
+    /// The other end of a reply, after a click on it.
+    private var jumpedTo: Int64?
     /// Changes when the conversation must scroll, to this message.
     private(set) var target: Target?
     private(set) var failed = false
@@ -57,6 +59,9 @@ final class SearchModel {
     }
 
     var openChatHits: Int { hitCount }
+
+    /// The message that stands out in the conversation.
+    var marked: Int64? { jumpedTo ?? currentHit?.id }
 
     private var query: SearchQuery? { SearchQuery(text) }
 
@@ -146,6 +151,7 @@ final class SearchModel {
             hits = found
             hitCount = found.isEmpty ? 0 : row?.count ?? 0
             currentHit = found.first
+            jumpedTo = nil
             messages = page
             target = (found.first ?? page.last).map { Target(message: $0.id) }
         }
@@ -157,6 +163,7 @@ final class SearchModel {
         hits = []
         hitCount = 0
         currentHit = nil
+        jumpedTo = nil
         target = nil
     }
 
@@ -179,15 +186,34 @@ final class SearchModel {
     }
 
     private func go(to hit: ArchivedMessage) async {
-        if !messages.contains(where: { $0.id == hit.id }) {
+        guard await load(around: hit.id, in: hit.chatID) else { return }
+        currentHit = hit
+        jumpedTo = nil
+        target = Target(message: hit.id)
+    }
+
+    /// From a reply to its original, or back.
+    func jump(to message: LinkedMessage) async {
+        guard let chat = openChat, await load(around: message.id, in: chat.id) else { return }
+        jumpedTo = message.id
+        target = Target(message: message.id)
+    }
+
+    /// False when another chat was opened meanwhile.
+    private func load(around message: Int64, in chat: Int64) async -> Bool {
+        if !messages.contains(where: { $0.id == message }) {
             await attempt {
-                let page = try await store.messages(chat: hit.chatID, around: hit.id, limit: 2 * Self.page)
-                if openChat?.id == hit.chatID { messages = page }
+                let page = try await store.messages(chat: chat, around: message, limit: 2 * Self.page)
+                if openChat?.id == chat { messages = page }
             }
         }
-        guard openChat?.id == hit.chatID else { return }
-        currentHit = hit
-        target = Target(message: hit.id)
+        return openChat?.id == chat
+    }
+
+    func members(of chat: ArchivedChat) async -> [ArchivedMember] {
+        var members: [ArchivedMember] = []
+        await attempt { members = try await store.members(chat: chat.id) }
+        return members
     }
 
     func loadEarlier() async {

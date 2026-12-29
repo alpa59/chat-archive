@@ -32,8 +32,8 @@ static class Fixtures
 
     /// `date` is in seconds since 2001.
     public static SourceMessage Message(string key, string? text, string chat = "a", double date = 0,
-        bool fromMe = false, MessageKind kind = MessageKind.Text) =>
-        new(key, chat, date, fromMe, fromMe ? null : "Pedro", kind, text, null);
+        bool fromMe = false, MessageKind kind = MessageKind.Text, string? replyTo = null, bool forwarded = false) =>
+        new(key, chat, date, fromMe, fromMe ? null : "Pedro", kind, text, null, replyTo, forwarded);
 
     public static ImportCounts Import(ArchiveStore store, IEnumerable<SourceMessage> messages, BackupInfo? from = null,
         bool failing = false)
@@ -198,8 +198,8 @@ sealed class ChatDatabase : IDisposable
     [
         ("ZWACHATSESSION", ["Z_PK", "ZCONTACTJID", "ZPARTNERNAME", "ZGROUPINFO"]),
         ("ZWAMESSAGE", ["Z_PK", "ZCHATSESSION", "ZGROUPMEMBER", "ZISFROMME", "ZMESSAGEDATE", "ZTEXT", "ZMESSAGETYPE", "ZSTANZAID"]),
-        ("ZWAGROUPMEMBER", ["Z_PK", "ZMEMBERJID"]),
-        ("ZWAMEDIAITEM", ["ZMESSAGE", "ZTITLE", "ZMEDIALOCALPATH"]),
+        ("ZWAGROUPMEMBER", ["Z_PK", "ZMEMBERJID", "ZCHATSESSION"]),
+        ("ZWAMEDIAITEM", ["ZMESSAGE", "ZTITLE", "ZMEDIALOCALPATH", "ZMETADATA"]),
         ("ZWAPROFILEPUSHNAME", ["ZJID", "ZPUSHNAME"]),
     ];
 
@@ -217,18 +217,21 @@ sealed class ChatDatabase : IDisposable
     public void Chat(long id, string? jid, string? name = null, bool isGroup = false) =>
         File.Execute("INSERT INTO ZWACHATSESSION VALUES ($1, $2, $3, $4)", id, jid, name, isGroup ? 1L : null);
 
-    public void Member(long id, string jid) => File.Execute("INSERT INTO ZWAGROUPMEMBER VALUES ($1, $2)", id, jid);
+    public void Member(long id, string jid, long? chat = null) =>
+        File.Execute("INSERT INTO ZWAGROUPMEMBER VALUES ($1, $2, $3)", id, jid, chat);
 
     public void PushName(string jid, string name) =>
         File.Execute("INSERT INTO ZWAPROFILEPUSHNAME VALUES ($1, $2)", jid, name);
 
+    /// `metadata` is in hexadecimal.
     public void Message(long id, long? chat, string? body = null, long type = 0, double? date = 0, bool fromMe = false,
-        long? member = null, string? title = null, string? file = null, bool withoutId = false)
+        long? member = null, string? title = null, string? file = null, bool withoutId = false, string? metadata = null)
     {
         File.Execute("INSERT INTO ZWAMESSAGE VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             id, chat, member, fromMe ? 1L : 0L, date, body, type, withoutId ? null : "ID" + id);
-        if (title != null || file != null)
-            File.Execute("INSERT INTO ZWAMEDIAITEM VALUES ($1, $2, $3)", id, title, file);
+        if (title != null || file != null || metadata != null)
+            File.Execute("INSERT INTO ZWAMEDIAITEM VALUES ($1, $2, $3, $4)", id, title, file,
+                metadata == null ? null : Convert.FromHexString(metadata));
     }
 
     public void Dispose() => File.Dispose();

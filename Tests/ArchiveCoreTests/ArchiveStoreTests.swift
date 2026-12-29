@@ -188,15 +188,85 @@ import Testing
             // As the first version left it.
             let database = try SQLiteDatabase(url: folder.appending(path: "Archive.sqlite"), readOnly: false)
             try database.execute("ALTER TABLE messages DROP COLUMN media")
+            try asVersion2(database)
             try database.execute("PRAGMA user_version = 1")
             #expect(try await texts(ArchiveStore(folder: folder)) == ["kept"])
+        }
+    }
+
+    private func asVersion2(_ database: SQLiteDatabase) throws {
+        try database.execute("DROP TABLE members")
+        try database.execute("DROP INDEX messages_by_reply")
+        try database.execute("ALTER TABLE messages DROP COLUMN reply_to")
+        try database.execute("ALTER TABLE messages DROP COLUMN forwarded")
+        try database.execute("PRAGMA user_version = 2")
+    }
+
+    @Test func importingAgainAddsLinksToAnOlderArchive() async throws {
+        try await Fixtures.withStore { store, folder in
+            let question = Fixtures.message("Q in x", "question", date: 1)
+            try await Fixtures.importMessages([question, Fixtures.message("A out ", "answer", date: 2)], into: store)
+            try asVersion2(SQLiteDatabase(url: folder.appending(path: "Archive.sqlite"), readOnly: false))
+
+            let upgraded = try ArchiveStore(folder: folder)
+            let counts = try await Fixtures.importMessages(
+                [question, Fixtures.message("A out ", "answer", date: 2, replyTo: "Q", isForwarded: true)], into: upgraded)
+            #expect(counts == ImportCounts(updated: 1, unchanged: 1))
+            let chat = try #require(try await upgraded.chats(phone: nil).first).id
+            let messages = try await upgraded.messages(chat: chat, around: nil, limit: 10)
+            #expect(messages.map(\.original?.text) == [nil, "question"])
+            #expect(messages.map(\.isForwarded) == [false, true])
+        }
+    }
+
+    @Test func repliesAreLinkedBothWays() async throws {
+        try await Fixtures.withStore { store, _ in
+            try await Fixtures.importMessages([
+                Fixtures.message("Q in x", "question", date: 1),
+                Fixtures.message("QQ in x", "another", date: 2),
+                Fixtures.message("A1 out ", "first", date: 3, fromMe: true, replyTo: "Q"),
+                Fixtures.message("A2 in x", "second", date: 4, replyTo: "Q"),
+                Fixtures.message("A3 in x", "lost", date: 5, replyTo: "GONE"),
+                Fixtures.message("Q in x", "same ID", chat: "b", date: 6),
+            ], into: store)
+            let chat = try #require(try await store.chats(phone: nil).first { $0.jid == "a" }).id
+            let messages = try await store.messages(chat: chat, around: nil, limit: 10)
+            #expect(messages.map(\.original?.text) == [nil, nil, "question", "question", nil])
+            #expect(messages.map(\.isReply) == [false, false, true, true, true])
+            #expect(messages.map { $0.answers.map(\.text) } == [["first", "second"], [], [], [], []])
+            // Every way of paging has them.
+            #expect(try await store.messages(chat: chat, around: messages[2].id, limit: 10) == messages)
+            #expect(try await store.messages(chat: chat, after: messages[1].id, limit: 1) == [messages[2]])
+            #expect(try await store.messages(chat: chat, before: messages[1].id, limit: 1) == [messages[0]])
+        }
+    }
+
+    @Test func membersFollowThePhoneAndGoWithIt() async throws {
+        try await Fixtures.withStore { store, folder in
+            func members(_ members: [SourceMember]) async throws -> [ArchivedMember] {
+                let group = SourceChat(
+                    jid: "g", name: "Book club", isGroup: true, messageCount: 0, lastMessageAt: nil, members: members)
+                _ = try await store.importMessages(
+                    from: Fixtures.backupInfo(), sources: [ImportSource(variant: .personal, chats: [group])]
+                ) { _, _ in ReadSummary() }
+                return try await store.members(chat: #require(try await store.chats(phone: nil).first).id)
+            }
+            let number = SourceMember(jid: "4512345678@s.whatsapp.net", name: "+4512345678")
+            let first = try await members([number, SourceMember(jid: "9@lid", name: "zanzibar")])
+            #expect(first.map(\.name) == ["zanzibar", "+4512345678"])
+            #expect(first.map(\.phoneNumber) == [nil, "+4512345678"])
+            #expect(try await members([number]).map(\.name) == ["+4512345678"])
+            #expect(try await members([]).map(\.name) == ["+4512345678"])
+
+            try await store.deletePhone(#require(try await store.phones().first).id)
+            #expect(try !filesContain("4512345678", in: folder))
         }
     }
 
     @Test func newerArchiveIsRefused() async throws {
         try await Fixtures.withStore { _, folder in
             try SQLiteDatabase(url: folder.appending(path: "Archive.sqlite"), readOnly: false)
-                .execute("PRAGMA user_version = 3")
+                .execute("PRAGMA user_version = 4")
             #expect(throws: ArchiveError.newerVersion) { try ArchiveStore(folder: folder) }
         }
     }

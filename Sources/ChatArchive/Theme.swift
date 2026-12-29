@@ -34,6 +34,9 @@ enum Theme {
         static let thumbnail: CGFloat = 120
         static let nameColumn: CGFloat = 124
         static let sidebar: CGFloat = 260
+        static let memberPanel: CGFloat = 360
+        static let memberList: CGFloat = 320
+        static let quoteBar: CGFloat = 2
         static let chatMenu: CGFloat = 200
         static let dateLabel: CGFloat = 64
         static let numberColumn: CGFloat = 24
