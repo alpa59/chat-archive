@@ -28,12 +28,7 @@ It only reads. It cannot send messages, and it changes nothing on the iPhone or 
 
 ### How it works
 
-```mermaid
-flowchart LR
-    A[iPhone] -->|cable| B[iPhone backup<br>made by Apple's program]
-    B -->|only read| C[Chat Archive]
-    C --> D[Search on<br>your computer]
-```
+**iPhone** → **iPhone backup**, made by Apple's own program → **Chat Archive**, which only reads it → **search on your computer**
 
 ### Mac and Windows
 
